@@ -50,7 +50,7 @@ lanzar() {   # lanzar NOMBRE CANTIDAD
 }
 
 lanzar publicar   "$(nuevos publicar 1 sitio datos-lee/cowork/CRONOLOGIA.md datos-lee/txt worker wrangler.jsonc)"
-lanzar superficie "$(nuevos superficie 0 sitio/lemas.json sitio/lemas_auto.py sitio/lectura.py 'sitio/obras/*.json' sitio/Archivo/manifest.json sitio/matriz/anexo/scripts datos-lee/txt)"
+lanzar superficie "$(nuevos superficie 0 sitio/lemas.json sitio/lemas_auto.py sitio/lectura.py sitio/clusterer/clasificacion.json 'sitio/obras/*.json' sitio/Archivo/manifest.json sitio/matriz/anexo/scripts datos-lee/txt)"
 lanzar matriz     "$(nuevos matriz 0 sitio/matriz/decisiones.json)"
 
 # PR abiertas del repo privado que tocan el sitio y no tienen el estado
