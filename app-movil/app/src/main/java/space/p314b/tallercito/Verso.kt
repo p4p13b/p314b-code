@@ -501,6 +501,7 @@ fun ColumnScope.EditorVerso(est: Estado, ed: Edicion) {
         }.padding(vertical = 6.dp))
         Mono("versiones", 11.sp, c.red, mayus = true, modifier = Modifier.clickable { lector.parar(); ed.volcar(); est.pantalla = Pantalla.VERSIONES }.padding(vertical = 6.dp))
         Mono("audios", 11.sp, c.red, mayus = true, modifier = Modifier.clickable { lector.parar(); est.audiosDe = ed.base.id; est.pantalla = Pantalla.AUDIOS }.padding(vertical = 6.dp))
+        Mono("exportar", 11.sp, c.red, mayus = true, modifier = Modifier.clickable { ed.volcar(); est.exportando = est.armar(ed) }.padding(vertical = 6.dp))
         Mono("% = nota al margen", 11.sp, c.ghost, mayus = true, modifier = Modifier.padding(vertical = 6.dp))
     }
     Abajo2 {

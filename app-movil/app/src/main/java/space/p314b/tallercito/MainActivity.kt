@@ -124,6 +124,10 @@ class Estado(val almacen: Almacen, private val llaves: Llave, val ajustes: Ajust
     var compartido by mutableStateOf<String?>(null)
     var pedirExportar: () -> Unit = {}
     var pedirCarpeta: () -> Unit = {}
+    /** Exportar un borrador: (borrador, "pdf" | "html" | "docx" | "txt"). */
+    var pedirExportarBorrador: (Borrador, String) -> Unit = { _, _ -> }
+    /** El borrador al que se le está eligiendo formato para exportar. */
+    var exportando by mutableStateOf<Borrador?>(null)
     var pedirGuardarAudio: (java.io.File, String) -> Unit = { _, _ -> }
     /** De qué borrador se listan los audios (null = todos). */
     var audiosDe by mutableStateOf<String?>(null)
@@ -412,6 +416,16 @@ class MainActivity : ComponentActivity() {
             est.aviso = "✓ los borradores se copian en esa carpeta"
         }
     }
+    private var aExportar: Pair<Borrador, String>? = null
+    private val exportadores = Exportar.MIME.mapValues { (_, mime) ->
+        registerForActivityResult(ActivityResultContracts.CreateDocument(mime)) { uri ->
+            val x = aExportar; aExportar = null
+            if (uri != null && x != null) est.aviso = runCatching {
+                contentResolver.openOutputStream(uri)?.use { Exportar.escribir(this, x.first, x.second, it) }
+                "✓ exportado"
+            }.getOrElse { "No se pudo exportar: ${it.message}" }
+        }
+    }
     private var audioAGuardar: java.io.File? = null
     private val guardarAudio = registerForActivityResult(ActivityResultContracts.CreateDocument("audio/wav")) { uri ->
         val f = audioAGuardar; audioAGuardar = null
@@ -452,6 +466,7 @@ class MainActivity : ComponentActivity() {
         }
         est.pedirExportar = { exportar.launch("tallercito-respaldo-" + java.time.LocalDate.now() + ".json") }
         est.pedirCarpeta = { carpeta.launch(null) }
+        est.pedirExportarBorrador = { b, ext -> aExportar = b to ext; exportadores[ext]?.launch(Exportar.nombre(b, ext)) }
         est.pedirGuardarAudio = { f, t -> audioAGuardar = f; guardarAudio.launch(t.ifBlank { "audio" }.replace(Regex("[\\/:*?\"<>|]"), "-").take(50) + " " + f.name) }
         est.pedirImportar = { importar.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
         (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).registerDefaultNetworkCallback(red)

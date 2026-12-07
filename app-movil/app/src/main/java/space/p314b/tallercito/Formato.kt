@@ -98,6 +98,34 @@ object Formato {
         return sb
     }
 
+    /** Un tramo con su formato (para exportar a Word). */
+    data class Tramo(val texto: String, val b: Boolean, val i: Boolean, val u: Boolean, val s: Boolean,
+                     val ind: String?, val color: Int?, val cara: String?, val tam: Int)
+    data class ParrafoX(val al: String, val nivel: Int, val primera: Boolean, val tramos: List<Tramo>)
+
+    /** El HTML del editor en párrafos y tramos con formato. */
+    fun parrafosX(html: String): List<ParrafoX> {
+        val t = aSpanned(html); val texto = t.toString()
+        val r = mutableListOf<ParrafoX>()
+        var ini = 0
+        while (ini <= texto.length) {
+            var fin = texto.indexOf('\n', ini); if (fin < 0) fin = texto.length
+            val tramos = mutableListOf<Tramo>()
+            var i = ini
+            while (i < fin) {
+                val f = formatoEn(t, i); var j = i + 1
+                while (j < fin && formatoEn(t, j) == f) j++
+                tramos.add(Tramo(texto.substring(i, j), f.b, f.i, f.u, f.s, f.ind, f.color, f.cara, f.tam))
+                i = j
+            }
+            val sg = sangriaEn(t, ini)
+            r.add(ParrafoX(alineacionEn(t, ini), sg?.nivel ?: 0, sg?.primera ?: false, tramos))
+            if (fin >= texto.length) break
+            ini = fin + 1
+        }
+        return r
+    }
+
     fun textoPlano(html: String): String = aSpanned(html).toString()
 
     /** Palabras, sin contar las notas al margen (renglones que empiezan con «%»). */

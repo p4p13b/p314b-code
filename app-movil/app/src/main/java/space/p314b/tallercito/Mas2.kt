@@ -403,3 +403,15 @@ fun ColumnScope.EsquemaPantalla(est: Estado, ed: Edicion) {
         }
     }
 }
+
+/** Elegir formato para exportar. */
+@Composable
+fun DialogoExportar(est: Estado) {
+    val b = est.exportando ?: return
+    Dialogo(
+        "Exportar «${b.titulo.ifBlank { "sin título" }}»",
+        "Respeta sangrías, alineación y la disposición de los versos. Las notas al margen no se exportan.",
+        Exportar.FORMATOS.map { (ext, t) -> Triple<String, Boolean, () -> Unit>(t, ext == "pdf") { est.exportando = null; est.pedirExportarBorrador(b, ext) } } +
+            listOf(Triple<String, Boolean, () -> Unit>("cancelar", false) { est.exportando = null }),
+    ) { est.exportando = null }
+}

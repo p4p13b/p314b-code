@@ -95,6 +95,7 @@ fun App(est: Estado, atras: () -> Unit) {
         while (est.ed != null) { delay(3000); est.autoguardar() }
     }
     DialogoCompartido(est)
+    DialogoExportar(est)
     if (est.confirmarVolver) {
         Dialogo(
             "¿Querés descartar el contenido?",
@@ -202,7 +203,7 @@ fun ColumnScope.Principal(est: Estado) {
                 decorationBox = { inner -> Box { if (buscar.isEmpty()) Serif("buscar en todos los borradores…", 15.sp, c.ghost, italic = true); inner() } })
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            listOf("todos", "notas", "verso", "copias", "en cola").forEach { f ->
+            (listOf("todos", "notas", "verso", "copias", "en cola") + est.borradores.map { it.cuaderno }.filter { it.isNotBlank() }.distinct().map { "▣ $it" }).forEach { f ->
                 Mono(f, 10.sp, if (filtro == f) c.red else c.ghost, mayus = true, modifier = Modifier.clickable { filtro = f }.padding(horizontal = 8.dp, vertical = 8.dp))
             }
         }
@@ -218,7 +219,8 @@ fun ColumnScope.Principal(est: Estado) {
                     "verso" -> b.esPoema
                     "copias" -> b.esCopia
                     "en cola" -> b.porSubir
-                    else -> true
+                    "todos" -> true
+                    else -> b.cuaderno == filtro.removePrefix("▣ ")
                 } && (q.isEmpty() || sinTildes(b.titulo + " " + parrafosDe(b).joinToString(" ")).contains(q))
             }
             items(visibles, key = { it.id }) { b ->
@@ -235,7 +237,7 @@ fun ColumnScope.Principal(est: Estado) {
                         }
                         val partes = if (b.partes.size > 1) "${b.partes.size} partes" else null
                         val poema = b.versos?.let { vs -> "verso · ${vs.count { it.t.isNotBlank() }} versos" }
-                        Mono(listOfNotNull(if (b.porSubir) "↑ en cola" else null, poema, dest, partes, "modificado ${fecha(b.modificado)}", "$pal pal.").joinToString(" · "), 11.sp,
+                        Mono(listOfNotNull(if (b.porSubir) "↑ en cola" else null, b.cuaderno.takeIf { it.isNotBlank() }?.let { "▣ $it" }, poema, dest, partes, "modificado ${fecha(b.modificado)}", "$pal pal.").joinToString(" · "), 11.sp,
                             if (b.esCopia) c.amb else c.muted)
                     }
                     Ancho(10)
@@ -329,6 +331,16 @@ fun ColumnScope.Editor(est: Estado, ed: Edicion) {
         Linea()
         Hueco(6)
         Mono("creado ${fecha(ed.base.creado)}" + (if (!ed.esNuevo) " · modificado ${fecha(ed.base.modificado)}" else "") + " · sin categoría", 10.5.sp, c.ghost)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Mono("cuaderno ", 10.5.sp, c.ghost)
+            BasicTextField(ed.cuaderno, { ed.cuaderno = it; ed.sucio = true }, Modifier.weight(1f).padding(vertical = 4.dp), singleLine = true,
+                textStyle = TextStyle(color = c.red, fontSize = 12.sp, fontFamily = Garamond, fontStyle = FontStyle.Italic), cursorBrush = SolidColor(c.red),
+                decorationBox = { inner -> Box { if (ed.cuaderno.isEmpty()) Serif("ninguno (escribí un nombre para agrupar)", 12.sp, c.ghost, italic = true); inner() } })
+        }
+        val cuadernos = est.borradores.map { it.cuaderno }.filter { it.isNotBlank() && it != ed.cuaderno }.distinct()
+        if (cuadernos.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState())) {
+            cuadernos.forEach { k -> Mono(k, 10.sp, c.muted, mayus = true, modifier = Modifier.clickable { ed.cuaderno = k; ed.sucio = true }.padding(end = 10.dp, bottom = 4.dp)) }
+        }
         }
         if (ed.partes.size > 1) {
             Hueco(if (compacto) 6 else 10)
@@ -398,6 +410,7 @@ fun ColumnScope.Editor(est: Estado, ed: Edicion) {
             if (ed.partes.size > 1) Tecla("esquema", false, ancho = true) { salir(Pantalla.ESQUEMA) }
             Tecla("anclas · ${ed.anclas.size}", false, ancho = true) { est.tramo = ""; salir(Pantalla.ANCLA) }
             Tecla("tus textos", false, ancho = true) { salir(Pantalla.CORPUS) }
+            Tecla("exportar", false, ancho = true) { ed.volcar(); est.exportando = est.armar(ed) }
             Tecla("audios", false, ancho = true) { est.audiosDe = ed.base.id; salir(Pantalla.AUDIOS) }
             Tecla("% nota al margen", false, ancho = true) {
                 ed.vista?.let { v ->
