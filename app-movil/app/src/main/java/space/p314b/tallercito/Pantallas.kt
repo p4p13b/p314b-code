@@ -75,6 +75,8 @@ fun App(est: Estado, atras: () -> Unit) {
             Pantalla.VISTA -> est.ed?.let { Vista(est, it) } ?: Principal(est)
             Pantalla.DESTINO -> est.ed?.let { DestinoPantalla(est, it) } ?: Principal(est)
             Pantalla.VINCULAR -> Vincular(est)
+            Pantalla.VERSO -> est.ed?.let { EditorVerso(est, it) } ?: Principal(est)
+            Pantalla.DICTAR -> est.ed?.let { Dictar(est, it) } ?: Principal(est)
         }
     }
     if (est.confirmarVolver) {
@@ -121,6 +123,7 @@ private fun Abajo(contenido: @Composable RowScope.() -> Unit) {
 fun ColumnScope.Principal(est: Estado) {
     val alcance = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
+    var soloVerso by remember { mutableStateOf(false) }
     val estadoRed = when {
         est.llave == null -> "vincular ›"
         est.enLinea -> "● en línea"
@@ -140,6 +143,11 @@ fun ColumnScope.Principal(est: Estado) {
                 Box(Modifier.weight(1f))
                 Mono("→", 13.sp, c.red)
             }
+            Row(Modifier.fillMaxWidth().background(c.bg2).border(1.dp, c.red).clickable { menu = false; est.nuevoPoema() }.padding(14.dp)) {
+                Serif("Nuevo poema · Verso", 17.sp, c.ink, italic = true)
+                Box(Modifier.weight(1f))
+                Mono("→", 13.sp, c.red)
+            }
         }
         est.aviso?.let {
             Hueco(10)
@@ -149,13 +157,17 @@ fun ColumnScope.Principal(est: Estado) {
             }
         }
         Hueco(16)
-        Mono("borradores en el celular · ${est.borradores.size}", 10.sp, mayus = true)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Mono("borradores en el celular · ${est.borradores.size}", 10.sp, mayus = true, modifier = Modifier.weight(1f))
+            Mono("todos", 10.sp, if (!soloVerso) c.red else c.ghost, mayus = true, modifier = Modifier.clickable { soloVerso = false }.padding(6.dp))
+            Mono("verso", 10.sp, if (soloVerso) c.red else c.ghost, mayus = true, modifier = Modifier.clickable { soloVerso = true }.padding(6.dp))
+        }
         if (est.borradores.isEmpty()) {
             Hueco(24)
             Serif("Nada por ahora. Todo lo que escribas queda guardado acá hasta que lo subas.", 15.sp, c.muted)
         }
         LazyColumn(Modifier.weight(1f)) {
-            items(est.borradores, key = { it.id }) { b ->
+            items(est.borradores.filter { !soloVerso || it.esPoema }, key = { it.id }) { b ->
                 val on = b.id in est.seleccion
                 Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).clickable { est.abrir(b) }) {
@@ -168,7 +180,8 @@ fun ColumnScope.Principal(est: Estado) {
                             else -> null
                         }
                         val partes = if (b.partes.size > 1) "${b.partes.size} partes" else null
-                        Mono(listOfNotNull(dest, partes, "modificado ${fecha(b.modificado)}", "$pal pal.").joinToString(" · "), 11.sp,
+                        val poema = b.versos?.let { vs -> "verso · ${vs.count { it.t.isNotBlank() }} versos" }
+                        Mono(listOfNotNull(poema, dest, partes, "modificado ${fecha(b.modificado)}", "$pal pal.").joinToString(" · "), 11.sp,
                             if (b.esCopia) c.amb else c.muted)
                     }
                     Ancho(10)
@@ -405,7 +418,7 @@ fun ColumnScope.Vista(est: Estado, ed: Edicion) {
 fun ColumnScope.DestinoPantalla(est: Estado, ed: Edicion) {
     var buscar by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    Arriba("← vista previa", "destino", alIzq = { est.pantalla = Pantalla.VISTA })
+    Arriba(if (ed.versos != null) "← poema" else "← vista previa", "destino", alIzq = { est.pantalla = if (ed.versos != null) Pantalla.VERSO else Pantalla.VISTA })
     Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
         Hueco(14)
         Serif(ed.titulo.ifBlank { "(sin título)" }, 20.sp, c.ink, italic = true)

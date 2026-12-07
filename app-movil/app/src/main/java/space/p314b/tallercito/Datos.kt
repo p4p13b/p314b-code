@@ -32,8 +32,12 @@ data class Borrador(
     val destino: Destino = Destino(),
     val creado: String = Instant.now().toString(),
     val modificado: String = Instant.now().toString(),
+    /** Solo en los poemas (apartado Verso): los versos con su disposición y los topes de tabulación. */
+    val versos: List<Verso>? = null,
+    val topes: List<Float>? = null,
 ) {
     val esCopia get() = destino.tipo == "copia"
+    val esPoema get() = versos != null
 }
 
 /** Un posteo del sitio (de corpus.json), para «sumar a un posteo existente». */
@@ -47,6 +51,7 @@ fun Destino.json() = JSONObject().put("tipo", tipo).put("slug", slug).put("titul
 fun Borrador.json() = JSONObject().put("id", id).put("titulo", titulo)
     .put("partes", JSONArray(partes.map { it.json() }))
     .put("destino", destino.json()).put("creado", creado).put("modificado", modificado)
+    .also { o -> versos?.let { o.put("versos", Poema.versosJson(it)) }; topes?.let { o.put("topes", Poema.topesJson(it)) } }
 
 fun parteDe(o: JSONObject) = Parte(
     o.optString("titulo"), o.optString("html"),
@@ -64,6 +69,8 @@ fun borradorDe(o: JSONObject): Borrador {
         destino = destinoDe(o.optJSONObject("destino")),
         creado = o.optString("creado").ifEmpty { Instant.now().toString() },
         modificado = o.optString("modificado").ifEmpty { Instant.now().toString() },
+        versos = Poema.versosDe(o.optJSONArray("versos")),
+        topes = Poema.topesDe(o.optJSONArray("topes")),
     )
 }
 
