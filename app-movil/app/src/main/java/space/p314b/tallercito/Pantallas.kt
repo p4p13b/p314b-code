@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -37,6 +38,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,9 +66,9 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private val FECHA = DateTimeFormatter.ofPattern("dd/MM HH:mm").withZone(ZoneId.systemDefault())
-private fun fecha(iso: String) = runCatching { FECHA.format(Instant.parse(iso)) }.getOrDefault("")
-private fun sinTildes(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}"), "").lowercase()
+internal val FECHA = DateTimeFormatter.ofPattern("dd/MM HH:mm").withZone(ZoneId.systemDefault())
+internal fun fecha(iso: String) = runCatching { FECHA.format(Instant.parse(iso)) }.getOrDefault("")
+internal fun sinTildes(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}"), "").lowercase()
 
 @Composable
 fun App(est: Estado, atras: () -> Unit) {
@@ -77,8 +81,15 @@ fun App(est: Estado, atras: () -> Unit) {
             Pantalla.VINCULAR -> Vincular(est)
             Pantalla.VERSO -> est.ed?.let { EditorVerso(est, it) } ?: Principal(est)
             Pantalla.DICTAR -> est.ed?.let { Dictar(est, it) } ?: Principal(est)
+            Pantalla.VERSIONES -> est.ed?.let { Versiones(est, it) } ?: Principal(est)
+            Pantalla.SEMILLERO -> Semillero(est)
         }
     }
+    // Guardado continuo: cada 3 segundos, si hubo cambios.
+    LaunchedEffect(est.ed) {
+        while (est.ed != null) { delay(3000); est.autoguardar() }
+    }
+    DialogoCompartido(est)
     if (est.confirmarVolver) {
         Dialogo(
             "¿Querés descartar el contenido?",
@@ -97,7 +108,7 @@ private fun opcion(t: String, primario: Boolean, f: () -> Unit): Triple<String, 
 /* ── Barra de arriba ── */
 
 @Composable
-private fun Arriba(izq: String, der: String, derColor: Color = c.muted, alIzq: (() -> Unit)? = null, alDer: (() -> Unit)? = null) {
+internal fun Arriba(izq: String, der: String, derColor: Color = c.muted, alIzq: (() -> Unit)? = null, alDer: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         if (alIzq != null) Mono(izq, 14.sp, c.muted, modifier = Modifier.clickable(onClick = alIzq))
         else Row {
@@ -112,7 +123,7 @@ private fun Arriba(izq: String, der: String, derColor: Color = c.muted, alIzq: (
 }
 
 @Composable
-private fun Abajo(contenido: @Composable RowScope.() -> Unit) {
+internal fun Abajo(contenido: @Composable RowScope.() -> Unit) {
     Linea()
     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically, content = contenido)
 }
@@ -123,7 +134,8 @@ private fun Abajo(contenido: @Composable RowScope.() -> Unit) {
 fun ColumnScope.Principal(est: Estado) {
     val alcance = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
-    var soloVerso by remember { mutableStateOf(false) }
+    var filtro by remember { mutableStateOf("todos") }
+    var buscar by remember { mutableStateOf("") }
     val estadoRed = when {
         est.llave == null -> "vincular ›"
         est.enLinea -> "● en línea"
@@ -148,6 +160,16 @@ fun ColumnScope.Principal(est: Estado) {
                 Box(Modifier.weight(1f))
                 Mono("→", 13.sp, c.red)
             }
+            Row(Modifier.fillMaxWidth().background(c.bg2).border(1.dp, c.rule).clickable { menu = false; est.pantalla = Pantalla.SEMILLERO }.padding(14.dp)) {
+                Serif("Semillero · ${est.semillas.size}", 17.sp, c.soft, italic = true)
+                Box(Modifier.weight(1f))
+                Mono("→", 13.sp, c.muted)
+            }
+            Row(Modifier.fillMaxWidth().background(c.bg2).border(1.dp, c.rule).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Mono("respaldo", 11.sp, c.muted, mayus = true, modifier = Modifier.weight(1f))
+                Mono("guardar ↓", 11.sp, c.red, mayus = true, modifier = Modifier.clickable { menu = false; est.pedirExportar() }.padding(6.dp))
+                Mono("traer ↑", 11.sp, c.red, mayus = true, modifier = Modifier.clickable { menu = false; est.pedirImportar() }.padding(6.dp))
+            }
         }
         est.aviso?.let {
             Hueco(10)
@@ -157,17 +179,34 @@ fun ColumnScope.Principal(est: Estado) {
             }
         }
         Hueco(16)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Mono("borradores en el celular · ${est.borradores.size}", 10.sp, mayus = true, modifier = Modifier.weight(1f))
-            Mono("todos", 10.sp, if (!soloVerso) c.red else c.ghost, mayus = true, modifier = Modifier.clickable { soloVerso = false }.padding(6.dp))
-            Mono("verso", 10.sp, if (soloVerso) c.red else c.ghost, mayus = true, modifier = Modifier.clickable { soloVerso = true }.padding(6.dp))
+        Mono("borradores en el celular · ${est.borradores.size}" + (est.borradores.count { it.porSubir }.takeIf { it > 0 }?.let { " · $it en cola" } ?: ""), 10.sp, mayus = true)
+        Hueco(6)
+        Box(Modifier.fillMaxWidth().border(1.dp, c.rule).padding(horizontal = 10.dp, vertical = 8.dp)) {
+            BasicTextField(buscar, { buscar = it }, Modifier.fillMaxWidth(), singleLine = true,
+                textStyle = TextStyle(color = c.ink, fontSize = 15.sp, fontFamily = Garamond), cursorBrush = SolidColor(c.red),
+                decorationBox = { inner -> Box { if (buscar.isEmpty()) Serif("buscar en todos los borradores…", 15.sp, c.ghost, italic = true); inner() } })
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            listOf("todos", "notas", "verso", "copias", "en cola").forEach { f ->
+                Mono(f, 10.sp, if (filtro == f) c.red else c.ghost, mayus = true, modifier = Modifier.clickable { filtro = f }.padding(horizontal = 8.dp, vertical = 8.dp))
+            }
         }
         if (est.borradores.isEmpty()) {
             Hueco(24)
             Serif("Nada por ahora. Todo lo que escribas queda guardado acá hasta que lo subas.", 15.sp, c.muted)
         }
         LazyColumn(Modifier.weight(1f)) {
-            items(est.borradores.filter { !soloVerso || it.esPoema }, key = { it.id }) { b ->
+            val q = sinTildes(buscar.trim())
+            val visibles = est.borradores.filter { b ->
+                when (filtro) {
+                    "notas" -> !b.esPoema && !b.esCopia
+                    "verso" -> b.esPoema
+                    "copias" -> b.esCopia
+                    "en cola" -> b.porSubir
+                    else -> true
+                } && (q.isEmpty() || sinTildes(b.titulo + " " + parrafosDe(b).joinToString(" ")).contains(q))
+            }
+            items(visibles, key = { it.id }) { b ->
                 val on = b.id in est.seleccion
                 Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).clickable { est.abrir(b) }) {
@@ -181,7 +220,7 @@ fun ColumnScope.Principal(est: Estado) {
                         }
                         val partes = if (b.partes.size > 1) "${b.partes.size} partes" else null
                         val poema = b.versos?.let { vs -> "verso · ${vs.count { it.t.isNotBlank() }} versos" }
-                        Mono(listOfNotNull(poema, dest, partes, "modificado ${fecha(b.modificado)}", "$pal pal.").joinToString(" · "), 11.sp,
+                        Mono(listOfNotNull(if (b.porSubir) "↑ en cola" else null, poema, dest, partes, "modificado ${fecha(b.modificado)}", "$pal pal.").joinToString(" · "), 11.sp,
                             if (b.esCopia) c.amb else c.muted)
                     }
                     Ancho(10)
@@ -193,7 +232,7 @@ fun ColumnScope.Principal(est: Estado) {
     }
     val n = est.seleccion.size
     Mono(
-        if (!est.enLinea) "Sin conexión: se puede subir cuando vuelva." else "Entran a la bandeja como borrador. No se publica nada.",
+        if (!est.enLinea) "Sin conexión: lo que pongas en la cola sale solo cuando vuelva." else "Entran a la bandeja como borrador. No se publica nada.",
         11.sp, if (est.enLinea) c.muted else c.amb, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
     )
     Abajo {
@@ -204,12 +243,17 @@ fun ColumnScope.Principal(est: Estado) {
             when {
                 est.ocupado -> "subiendo…"
                 est.llave == null -> "vincular para subir"
+                !est.enLinea -> "a la cola${if (n > 0) " $n" else ""} ↑"
                 else -> "subir${if (n > 0) " $n" else ""} a la bandeja ↑"
             },
             Modifier.weight(1f),
-            habilitado = !est.ocupado && (est.llave == null || (n > 0 && est.enLinea)),
+            habilitado = !est.ocupado && (est.llave == null || n > 0),
         ) {
-            if (est.llave == null) est.pantalla = Pantalla.VINCULAR else alcance.launch { est.subir() }
+            when {
+                est.llave == null -> est.pantalla = Pantalla.VINCULAR
+                !est.enLinea -> est.encolar()
+                else -> alcance.launch { est.subir() }
+            }
         }
     }
 }
@@ -219,6 +263,22 @@ fun ColumnScope.Principal(est: Estado) {
 @Composable
 fun ColumnScope.Editor(est: Estado, ed: Edicion) {
     var tick by remember { mutableIntStateOf(0) }
+    // Dictado en la nota: lo que se oye entra donde está el cursor.
+    val ctx = LocalContext.current
+    var parcial by remember { mutableStateOf("") }
+    val oido = remember {
+        Oido(ctx, alFinal = { t ->
+            ed.vista?.let { v ->
+                ed.historial.antes(v)
+                val p = v.selectionStart.coerceAtLeast(0)
+                val sp = if (p > 0 && !v.text[p - 1].isWhitespace()) " " else ""
+                v.text.insert(p, sp + t)
+                ed.sucio = true
+            }
+        }, alParcial = { parcial = it })
+    }
+    DisposableEffect(Unit) { onDispose { oido.cerrar() } }
+    fun salir(a: Pantalla) { oido.cerrar(); ed.vista?.let { ed.cursor = it.selectionStart }; ed.volcar(); est.pantalla = a }
     val col = c
     // Con el teclado abierto y escribiendo en el cuadro, se esconde todo lo que no es el texto.
     var alto by remember { mutableIntStateOf(0) }
@@ -262,48 +322,65 @@ fun ColumnScope.Editor(est: Estado, ed: Edicion) {
         }
         Hueco(if (compacto) 4 else 8)
         if (!compacto) Linea()
-        // Barra: alineación · tipografía · tamaño · B I N
+        // Barra de formato: una fila que se desliza de costado; debajo, el panel abierto (letra, tamaño o color).
         val v = ed.vista
         val vuelta = tick // se vuelve a calcular la barra cuando se mueve el cursor
         val sel = v?.selectionStart ?: 0
         val al = v?.let { Formato.alineacionEn(it.text, sel) } ?: "left"
         val fam = v?.let { Formato.familiaEn(it) } ?: "serif"
-        val tam = v?.let { Formato.tamanoEn(it) }
+        val tam = v?.let { Formato.tamanoEn(it) } ?: 0
         val bold = v?.let { Formato.tiene(it.text, it.selectionStart, it.selectionEnd, Typeface.BOLD) } ?: false
         val ital = v?.let { Formato.tiene(it.text, it.selectionStart, it.selectionEnd, Typeface.ITALIC) } ?: false
-        fun op(f: (EditorTexto) -> Unit) { ed.vista?.let { f(it); justificar(it); ed.sucio = true; tick++ } }
-        val nombreFam = mapOf("serif" to "garamond", "sans-serif" to "sans", "monospace" to "mono")
-        val nombreTam = when (tam) { "big" -> "grande"; "small" -> "chico"; else -> "normal" }
-        val sigFam = when (fam) { "serif" -> "sans-serif"; "sans-serif" -> "monospace"; else -> "serif" }
-        val sigTam = when (tam) { null -> Formato.GRANDE; "big" -> Formato.CHICO; else -> null }
-        if (compacto) {
-            // Una sola fila que se desliza de costado.
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Tecla("⇤", al == "left") { op { Formato.alinear(it, "left") } }
-                Tecla("⇔", al == "center") { op { Formato.alinear(it, "center") } }
-                Tecla("⇥", al == "right") { op { Formato.alinear(it, "right") } }
-                Tecla("☰", al == "justify") { op { Formato.alinear(it, "justify") } }
-                Tecla("B", bold) { op { Formato.alternar(it, Typeface.BOLD) } }
-                Tecla("I", ital, italica = true) { op { Formato.alternar(it, Typeface.ITALIC) } }
-                Tecla("N", false) { op { Formato.normal(it) } }
-                Tecla("${nombreFam[fam]} ▾", fam != "serif", ancho = true) { op { Formato.fuente(it, sigFam) } }
-                Tecla("$nombreTam ▾", tam != null, ancho = true) { op { Formato.tamano(it, sigTam) } }
+        val subr = v?.let { Formato.subrayadoEn(it) } ?: false
+        val tach = v?.let { Formato.tachadoEn(it) } ?: false
+        val ind = v?.let { Formato.indiceEn(it) }
+        val colorAct = v?.let { Formato.colorEn(it) }
+        val sg = v?.let { Formato.sangriaEn(it.text, sel) }
+        var panel by remember { mutableStateOf<String?>(null) }
+        fun op(f: (EditorTexto) -> Unit) { ed.vista?.let { ed.historial.antes(it); f(it); justificar(it); ed.sucio = true; tick++ } }
+        fun volverA(f: (EditorTexto) -> Boolean) { ed.vista?.let { if (f(it)) { justificar(it); ed.sucio = true; tick++ } } }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = if (compacto) 2.dp else 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Tecla("↶", false, apagada = !ed.historial.puedeDeshacer) { volverA { ed.historial.deshacer(it) } }
+            Tecla("↷", false, apagada = !ed.historial.puedeRehacer) { volverA { ed.historial.rehacer(it) } }
+            Tecla(if (oido.activo) "■ dictado" else "🎙 dictar", oido.activo, ancho = true) {
+                if (oido.activo) oido.detener() else est.pedirMicrofono { ok -> if (ok) oido.empezar() else est.aviso = "Sin permiso de micrófono." }
             }
-        } else {
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Tecla("B", bold) { op { Formato.alternar(it, Typeface.BOLD) } }
+            Tecla("I", ital, italica = true) { op { Formato.alternar(it, Typeface.ITALIC) } }
+            Tecla("U̲", subr) { op { Formato.subrayar(it) } }
+            Tecla("S̶", tach) { op { Formato.tachar(it) } }
+            Tecla("x²", ind == "sup") { op { Formato.indice(it, "sup") } }
+            Tecla("x₂", ind == "sub") { op { Formato.indice(it, "sub") } }
+            Tecla("letra ▾", fam != "serif" || panel == "letra", ancho = true) { panel = if (panel == "letra") null else "letra" }
+            Tecla("tamaño ▾", tam != 0 || panel == "tamaño", ancho = true) { panel = if (panel == "tamaño") null else "tamaño" }
+            Tecla("color ▾", colorAct != null || panel == "color", ancho = true) { panel = if (panel == "color") null else "color" }
             Tecla("⇤", al == "left") { op { Formato.alinear(it, "left") } }
             Tecla("⇔", al == "center") { op { Formato.alinear(it, "center") } }
             Tecla("⇥", al == "right") { op { Formato.alinear(it, "right") } }
             Tecla("☰", al == "justify") { op { Formato.alinear(it, "justify") } }
-            Box(Modifier.weight(1f))
-            Tecla("B", bold) { op { Formato.alternar(it, Typeface.BOLD) } }
-            Tecla("I", ital, italica = true) { op { Formato.alternar(it, Typeface.ITALIC) } }
+            Tecla("¶→", (sg?.nivel ?: 0) > 0) { op { Formato.sangrar(it, 1) } }
+            Tecla("←¶", false, apagada = (sg?.nivel ?: 0) == 0) { op { Formato.sangrar(it, -1) } }
+            Tecla("1ª línea", sg?.primera == true, ancho = true) { op { Formato.primeraLinea(it) } }
+            Tecla("Aa", false) { op { Formato.cambiarCaja(it) } }
             Tecla("N", false) { op { Formato.normal(it) } }
+            Tecla("semillas · ${est.semillas.size}", false, ancho = true) { salir(Pantalla.SEMILLERO) }
         }
-        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Tecla("letra: ${nombreFam[fam]} ▾", fam != "serif", ancho = true) { op { Formato.fuente(it, sigFam) } }
-            Tecla("tamaño: $nombreTam ▾", tam != null, ancho = true) { op { Formato.tamano(it, sigTam) } }
-        }
+        if (oido.activo) Mono(parcial.ifEmpty { oido.estado }, 11.sp, c.red, modifier = Modifier.padding(bottom = 4.dp))
+        when (panel) {
+            "letra" -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Formato.FAMILIAS.forEach { f -> Tecla(Formato.NOMBRE_FAMILIA[f] ?: f, fam == f, ancho = true) { op { Formato.fuente(it, f) } } }
+            }
+            "tamaño" -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(-2 to "muy chico", -1 to "chico", 0 to "normal", 1 to "grande", 2 to "muy grande").forEach { (n, t) ->
+                    Tecla(t, tam == n, ancho = true) { op { Formato.tamano(it, n) } }
+                }
+            }
+            "color" -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Formato.COLORES.forEach { k ->
+                    Box(Modifier.size(34.dp).border(2.dp, if (colorAct == k) c.ink else c.rule).padding(4.dp).background(Color(k)).clickable { op { Formato.colorear(it, k) } })
+                }
+                Tecla("sin color", false, ancho = true) { op { Formato.colorear(it, null) } }
+            }
         }
         Box(Modifier.fillMaxWidth().weight(1f).background(c.bg2).border(1.dp, c.rule)) {
             AndroidView(
@@ -316,6 +393,7 @@ fun ColumnScope.Editor(est: Estado, ed: Edicion) {
                         hint = "Escribí…"
                         typeface = garamond(ctx)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, TAM_PANTALLA)
+                        TAM_EM_PX = textSize
                         setLineSpacing(0f, 1.3f)
                         gravity = Gravity.TOP or Gravity.START
                         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -324,8 +402,17 @@ fun ColumnScope.Editor(est: Estado, ed: Edicion) {
                         setOnFocusChangeListener { _, f -> foco = f }
                         setText(Formato.aSpanned(ed.partes[ed.idx]))
                         justificar(this)
+                        val n0 = text.length
+                        val p0 = ed.cursor.coerceIn(0, n0)
+                        ed.pendiente?.let { t ->
+                            val sp = if (p0 > 0 && !text[p0 - 1].isWhitespace()) " " else ""
+                            text.insert(p0, sp + t)
+                            ed.pendiente = null
+                            ed.sucio = true
+                        }
+                        runCatching { setSelection(ed.cursor.coerceIn(0, text.length)) }
                         addTextChangedListener(object : TextWatcher {
-                            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
+                            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) { if (tag != "cargando") ed.historial.alTipear(this@apply) }
                             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
                             override fun afterTextChanged(s: Editable?) { if (tag != "cargando") ed.sucio = true }
                         })
@@ -340,21 +427,23 @@ fun ColumnScope.Editor(est: Estado, ed: Edicion) {
         Hueco(4)
     }
     if (!compacto) Abajo {
-        Mono(if (ed.sucio) "sin guardar" else "guardado", 10.sp, if (ed.sucio) c.amb else c.muted, mayus = true, modifier = Modifier.weight(1f))
-        Boton("vista previa →") { ed.volcar(); est.pantalla = Pantalla.VISTA }
+        Mono(if (ed.sucio) "guardando…" else "guardado", 10.sp, if (ed.sucio) c.amb else c.muted, mayus = true, modifier = Modifier.weight(1f))
+        Boton("versiones", primario = false) { salir(Pantalla.VERSIONES) }
+        Boton("vista previa →") { salir(Pantalla.VISTA) }
     }
 }
 
 /** Tamaño de la letra en pantalla (solo se ve así en el celular; el posteo no cambia). */
-private const val TAM_PANTALLA = 15f
+internal const val TAM_PANTALLA = 15f
 
 /** Android justifica el cuadro entero: se activa cuando todo el texto corrido está justificado. */
-private fun justificar(v: TextView) {
+internal fun justificar(v: TextView) {
     v.justificationMode = if (Formato.todoJustificado(v.text as? android.text.Spanned ?: return)) android.text.Layout.JUSTIFICATION_MODE_INTER_WORD else android.text.Layout.JUSTIFICATION_MODE_NONE
 }
 
 private fun cambiarParte(ed: Edicion, n: Int) {
     ed.volcar()
+    ed.historial.limpiar()
     ed.idx = n
     ed.vista?.let {
         it.tag = "cargando"
@@ -365,15 +454,15 @@ private fun cambiarParte(ed: Edicion, n: Int) {
 }
 
 @Composable
-private fun Tecla(t: String, on: Boolean, italica: Boolean = false, ancho: Boolean = false, onClick: () -> Unit) {
+internal fun Tecla(t: String, on: Boolean, italica: Boolean = false, ancho: Boolean = false, apagada: Boolean = false, onClick: () -> Unit) {
     Box(
         Modifier.heightIn(min = 36.dp).then(if (ancho) Modifier else Modifier.width(40.dp))
             .border(1.dp, if (on) c.red else c.rule)
-            .clickable(onClick = onClick).padding(horizontal = 8.dp),
+            .clickable(enabled = !apagada, onClick = onClick).padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         if (italica) Serif(t, 16.sp, if (on) c.red else c.soft, italic = true)
-        else Mono(t, 13.sp, if (on) c.red else c.soft, peso = if (t == "B") androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal)
+        else Mono(t, 13.sp, if (on) c.red else if (apagada) c.ghost else c.soft, peso = if (t == "B") androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal)
     }
 }
 
