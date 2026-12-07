@@ -12,7 +12,8 @@ case "$OBRA" in *[!a-z0-9-]*) echo "✗ slug inválido"; exit 1;; esac
 
 ORIGEN=$(git -C "$REPO_DIR" rev-parse HEAD)
 cd "$REPO_DIR/sitio"
-callado "dependencias" pip install --quiet pypdf
+# pikepdf y reportlab: la página de licencia de los PDF nuevos (licencia_pdf.py)
+callado "dependencias" pip install --quiet pypdf pikepdf reportlab
 
 if [ -n "$ELIMINAR" ]; then
   # Varias obras en una corrida: sigue aunque alguna no se pueda (p. ej.
