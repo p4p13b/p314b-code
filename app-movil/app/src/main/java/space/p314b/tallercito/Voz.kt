@@ -158,7 +158,12 @@ class OidoPropio(
             var wav: Wav? = null
             try {
                 val min = AudioRecord.getMinBufferSize(tasa, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-                rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, tasa, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 16384))
+                // MIC (no VOICE_RECOGNITION): en la mayoría de los teléfonos trae la ganancia
+                // automática prendida, como el dictado del teclado; así agarra voz baja o lejana.
+                rec = AudioRecord(MediaRecorder.AudioSource.MIC, tasa, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 16384))
+                if (android.media.audiofx.AutomaticGainControl.isAvailable())
+                    runCatching { android.media.audiofx.AutomaticGainControl.create(rec.audioSessionId)?.enabled = true }
+                val ganancia = Ganancia()
                 rz = Recognizer(modelo, tasa.toFloat())
                 wav = grabarEn?.let { Wav(it(), tasa) }
                 var ultParcial = ""
@@ -167,6 +172,7 @@ class OidoPropio(
                 while (corriendo) {
                     val n = rec.read(buf, 0, buf.size)
                     if (n <= 0) continue
+                    ganancia.aplicar(buf, n)
                     wav?.escribir(buf, n)
                     if (rz.acceptWaveForm(buf, n)) {
                         val t = JSONObject(rz.result).optString("text")
@@ -197,6 +203,24 @@ class OidoPropio(
     }
 
     override fun cerrar() = detener()
+}
+
+/** Ganancia automática por software: sube la voz baja (hasta ×10) sin saturar la fuerte.
+ *  Sigue el pico de los últimos instantes y lo lleva a ~60 % del máximo. */
+class Ganancia {
+    private var pico = 3000f
+    private var g = 1f
+    fun aplicar(b: ShortArray, n: Int) {
+        var p = 0
+        for (k in 0 until n) { val v = kotlin.math.abs(b[k].toInt()); if (v > p) p = v }
+        // el pico sube rápido y baja despacio (no amplifica el silencio entre palabras de golpe)
+        pico = if (p > pico) p.toFloat() else pico * 0.995f + p * 0.005f
+        pico = pico.coerceAtLeast(400f) // por debajo de esto es ruido de fondo: no se sigue subiendo
+        val objetivo = (19000f / pico).coerceIn(1f, 10f)
+        g += (objetivo - g) * 0.2f
+        if (g <= 1.01f) return
+        for (k in 0 until n) b[k] = (b[k] * g).toInt().coerceIn(-32767, 32767).toShort()
+    }
 }
 
 /** Archivo WAV (PCM 16 bits, mono) que se escribe mientras se graba. */
