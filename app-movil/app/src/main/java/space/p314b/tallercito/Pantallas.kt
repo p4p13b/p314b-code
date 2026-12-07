@@ -262,48 +262,60 @@ fun ColumnScope.Editor(est: Estado, ed: Edicion) {
         }
         Hueco(if (compacto) 4 else 8)
         if (!compacto) Linea()
-        // Barra: alineación · tipografía · tamaño · B I N
+        // Barra de formato: una fila que se desliza de costado; debajo, el panel abierto (letra, tamaño o color).
         val v = ed.vista
         val vuelta = tick // se vuelve a calcular la barra cuando se mueve el cursor
         val sel = v?.selectionStart ?: 0
         val al = v?.let { Formato.alineacionEn(it.text, sel) } ?: "left"
         val fam = v?.let { Formato.familiaEn(it) } ?: "serif"
-        val tam = v?.let { Formato.tamanoEn(it) }
+        val tam = v?.let { Formato.tamanoEn(it) } ?: 0
         val bold = v?.let { Formato.tiene(it.text, it.selectionStart, it.selectionEnd, Typeface.BOLD) } ?: false
         val ital = v?.let { Formato.tiene(it.text, it.selectionStart, it.selectionEnd, Typeface.ITALIC) } ?: false
-        fun op(f: (EditorTexto) -> Unit) { ed.vista?.let { f(it); justificar(it); ed.sucio = true; tick++ } }
-        val nombreFam = mapOf("serif" to "garamond", "sans-serif" to "sans", "monospace" to "mono")
-        val nombreTam = when (tam) { "big" -> "grande"; "small" -> "chico"; else -> "normal" }
-        val sigFam = when (fam) { "serif" -> "sans-serif"; "sans-serif" -> "monospace"; else -> "serif" }
-        val sigTam = when (tam) { null -> Formato.GRANDE; "big" -> Formato.CHICO; else -> null }
-        if (compacto) {
-            // Una sola fila que se desliza de costado.
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Tecla("⇤", al == "left") { op { Formato.alinear(it, "left") } }
-                Tecla("⇔", al == "center") { op { Formato.alinear(it, "center") } }
-                Tecla("⇥", al == "right") { op { Formato.alinear(it, "right") } }
-                Tecla("☰", al == "justify") { op { Formato.alinear(it, "justify") } }
-                Tecla("B", bold) { op { Formato.alternar(it, Typeface.BOLD) } }
-                Tecla("I", ital, italica = true) { op { Formato.alternar(it, Typeface.ITALIC) } }
-                Tecla("N", false) { op { Formato.normal(it) } }
-                Tecla("${nombreFam[fam]} ▾", fam != "serif", ancho = true) { op { Formato.fuente(it, sigFam) } }
-                Tecla("$nombreTam ▾", tam != null, ancho = true) { op { Formato.tamano(it, sigTam) } }
-            }
-        } else {
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val subr = v?.let { Formato.subrayadoEn(it) } ?: false
+        val tach = v?.let { Formato.tachadoEn(it) } ?: false
+        val ind = v?.let { Formato.indiceEn(it) }
+        val colorAct = v?.let { Formato.colorEn(it) }
+        val sg = v?.let { Formato.sangriaEn(it.text, sel) }
+        var panel by remember { mutableStateOf<String?>(null) }
+        fun op(f: (EditorTexto) -> Unit) { ed.vista?.let { ed.historial.antes(it); f(it); justificar(it); ed.sucio = true; tick++ } }
+        fun volverA(f: (EditorTexto) -> Boolean) { ed.vista?.let { if (f(it)) { justificar(it); ed.sucio = true; tick++ } } }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = if (compacto) 2.dp else 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Tecla("↶", false, apagada = !ed.historial.puedeDeshacer) { volverA { ed.historial.deshacer(it) } }
+            Tecla("↷", false, apagada = !ed.historial.puedeRehacer) { volverA { ed.historial.rehacer(it) } }
+            Tecla("B", bold) { op { Formato.alternar(it, Typeface.BOLD) } }
+            Tecla("I", ital, italica = true) { op { Formato.alternar(it, Typeface.ITALIC) } }
+            Tecla("U̲", subr) { op { Formato.subrayar(it) } }
+            Tecla("S̶", tach) { op { Formato.tachar(it) } }
+            Tecla("x²", ind == "sup") { op { Formato.indice(it, "sup") } }
+            Tecla("x₂", ind == "sub") { op { Formato.indice(it, "sub") } }
+            Tecla("letra ▾", fam != "serif" || panel == "letra", ancho = true) { panel = if (panel == "letra") null else "letra" }
+            Tecla("tamaño ▾", tam != 0 || panel == "tamaño", ancho = true) { panel = if (panel == "tamaño") null else "tamaño" }
+            Tecla("color ▾", colorAct != null || panel == "color", ancho = true) { panel = if (panel == "color") null else "color" }
             Tecla("⇤", al == "left") { op { Formato.alinear(it, "left") } }
             Tecla("⇔", al == "center") { op { Formato.alinear(it, "center") } }
             Tecla("⇥", al == "right") { op { Formato.alinear(it, "right") } }
             Tecla("☰", al == "justify") { op { Formato.alinear(it, "justify") } }
-            Box(Modifier.weight(1f))
-            Tecla("B", bold) { op { Formato.alternar(it, Typeface.BOLD) } }
-            Tecla("I", ital, italica = true) { op { Formato.alternar(it, Typeface.ITALIC) } }
+            Tecla("¶→", (sg?.nivel ?: 0) > 0) { op { Formato.sangrar(it, 1) } }
+            Tecla("←¶", false, apagada = (sg?.nivel ?: 0) == 0) { op { Formato.sangrar(it, -1) } }
+            Tecla("1ª línea", sg?.primera == true, ancho = true) { op { Formato.primeraLinea(it) } }
+            Tecla("Aa", false) { op { Formato.cambiarCaja(it) } }
             Tecla("N", false) { op { Formato.normal(it) } }
         }
-        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Tecla("letra: ${nombreFam[fam]} ▾", fam != "serif", ancho = true) { op { Formato.fuente(it, sigFam) } }
-            Tecla("tamaño: $nombreTam ▾", tam != null, ancho = true) { op { Formato.tamano(it, sigTam) } }
-        }
+        when (panel) {
+            "letra" -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Formato.FAMILIAS.forEach { f -> Tecla(Formato.NOMBRE_FAMILIA[f] ?: f, fam == f, ancho = true) { op { Formato.fuente(it, f) } } }
+            }
+            "tamaño" -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(-2 to "muy chico", -1 to "chico", 0 to "normal", 1 to "grande", 2 to "muy grande").forEach { (n, t) ->
+                    Tecla(t, tam == n, ancho = true) { op { Formato.tamano(it, n) } }
+                }
+            }
+            "color" -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Formato.COLORES.forEach { k ->
+                    Box(Modifier.size(34.dp).border(2.dp, if (colorAct == k) c.ink else c.rule).padding(4.dp).background(Color(k)).clickable { op { Formato.colorear(it, k) } })
+                }
+                Tecla("sin color", false, ancho = true) { op { Formato.colorear(it, null) } }
+            }
         }
         Box(Modifier.fillMaxWidth().weight(1f).background(c.bg2).border(1.dp, c.rule)) {
             AndroidView(
@@ -316,6 +328,7 @@ fun ColumnScope.Editor(est: Estado, ed: Edicion) {
                         hint = "Escribí…"
                         typeface = garamond(ctx)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, TAM_PANTALLA)
+                        TAM_EM_PX = textSize
                         setLineSpacing(0f, 1.3f)
                         gravity = Gravity.TOP or Gravity.START
                         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -325,7 +338,7 @@ fun ColumnScope.Editor(est: Estado, ed: Edicion) {
                         setText(Formato.aSpanned(ed.partes[ed.idx]))
                         justificar(this)
                         addTextChangedListener(object : TextWatcher {
-                            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
+                            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) { if (tag != "cargando") ed.historial.alTipear(this@apply) }
                             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
                             override fun afterTextChanged(s: Editable?) { if (tag != "cargando") ed.sucio = true }
                         })
@@ -355,6 +368,7 @@ private fun justificar(v: TextView) {
 
 private fun cambiarParte(ed: Edicion, n: Int) {
     ed.volcar()
+    ed.historial.limpiar()
     ed.idx = n
     ed.vista?.let {
         it.tag = "cargando"
@@ -365,15 +379,15 @@ private fun cambiarParte(ed: Edicion, n: Int) {
 }
 
 @Composable
-private fun Tecla(t: String, on: Boolean, italica: Boolean = false, ancho: Boolean = false, onClick: () -> Unit) {
+private fun Tecla(t: String, on: Boolean, italica: Boolean = false, ancho: Boolean = false, apagada: Boolean = false, onClick: () -> Unit) {
     Box(
         Modifier.heightIn(min = 36.dp).then(if (ancho) Modifier else Modifier.width(40.dp))
             .border(1.dp, if (on) c.red else c.rule)
-            .clickable(onClick = onClick).padding(horizontal = 8.dp),
+            .clickable(enabled = !apagada, onClick = onClick).padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         if (italica) Serif(t, 16.sp, if (on) c.red else c.soft, italic = true)
-        else Mono(t, 13.sp, if (on) c.red else c.soft, peso = if (t == "B") androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal)
+        else Mono(t, 13.sp, if (on) c.red else if (apagada) c.ghost else c.soft, peso = if (t == "B") androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal)
     }
 }
 

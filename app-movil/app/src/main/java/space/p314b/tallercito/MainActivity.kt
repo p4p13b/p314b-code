@@ -41,6 +41,8 @@ class Edicion(val base: Borrador, val esNuevo: Boolean) {
     /** "sitio:<slug>" o "local:<id de borrador>". */
     var elegido by mutableStateOf<String?>(if (base.destino.tipo == "existente") "sitio:" + base.destino.slug else null)
     var vista: EditorTexto? = null
+    /** Deshacer / rehacer del editor de notas (se vacía al cambiar de parte). */
+    val historial = Historial()
     /** Poemas (apartado Verso): los versos, los topes y el verso elegido. */
     val versos = base.versos?.toMutableStateList()
     var topes by mutableStateOf(base.topes ?: Poema.TOPES)
