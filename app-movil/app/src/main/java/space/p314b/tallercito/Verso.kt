@@ -2,6 +2,9 @@ package space.p314b.tallercito
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.os.Build
+import android.os.SystemClock
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -150,8 +153,12 @@ object Poema {
 }
 
 /* ── Oído: reconocimiento de voz del teléfono, que no se apaga solo ──
-   El reconocedor de Android se cierra después de cada frase o silencio;
-   mientras no se detenga a mano, se vuelve a abrir enseguida. */
+   En Android 13 o más nuevo se abre UNA sesión segmentada: el micrófono
+   queda abierto y las frases llegan de a trozos, sin cerrarse entre una y
+   otra. En teléfonos más viejos (o si el reconocedor no acepta la sesión
+   segmentada) se vuelve a abrir después de cada frase, con los sonidos de
+   aviso silenciados y esperas que crecen si el reconocedor falla seguido,
+   para que no quede abriendo y cerrando. */
 
 class Oido(private val ctx: Context, private val alFinal: (String) -> Unit, private val alParcial: (String) -> Unit) {
     var activo by mutableStateOf(false)
@@ -159,6 +166,12 @@ class Oido(private val ctx: Context, private val alFinal: (String) -> Unit, priv
     var estado by mutableStateOf("detenido")
     private var sr: SpeechRecognizer? = null
     private val h = Handler(Looper.getMainLooper())
+    private val audio = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private var segmentado = Build.VERSION.SDK_INT >= 33
+    private var sinConexion = true
+    private var errores = 0
+    private var silenciado = false
+    private var abierto = 0L
 
     fun disponible() = SpeechRecognizer.isRecognitionAvailable(ctx)
 
@@ -166,37 +179,60 @@ class Oido(private val ctx: Context, private val alFinal: (String) -> Unit, priv
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-AR")
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 8000L)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 8000L)
         putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.packageName)
+        if (sinConexion) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        if (segmentado && Build.VERSION.SDK_INT >= 33) {
+            // La sesión dura hasta 10 minutos de silencio total.
+            putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 600_000L)
+        } else {
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 8000L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 8000L)
+        }
+    }
+
+    /** Los «bip» del reconocedor al abrir y cerrar: callados mientras se dicta. */
+    private fun silenciar(on: Boolean) {
+        if (on == silenciado) return
+        silenciado = on
+        val dir = if (on) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE
+        listOf(AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_SYSTEM).forEach { st ->
+            runCatching { audio.adjustStreamVolume(st, dir, 0) }
+        }
     }
 
     fun empezar() {
         if (!disponible()) { estado = "este teléfono no tiene reconocimiento de voz"; return }
         activo = true
+        errores = 0
         estado = "escuchando"
+        silenciar(true)
         escuchar()
     }
 
     private fun escuchar() {
         if (!activo) return
         if (sr == null) sr = SpeechRecognizer.createSpeechRecognizer(ctx).apply { setRecognitionListener(oyente) }
-        runCatching { sr?.startListening(intent()) }.onFailure { h.postDelayed({ reabrir() }, 500) }
+        abierto = SystemClock.elapsedRealtime()
+        runCatching { sr?.startListening(intent()) }.onFailure { volver(800, true) }
     }
 
-    private fun reabrir() {
-        runCatching { sr?.destroy() }
-        sr = null
-        escuchar()
+    private fun volver(espera: Long, rehacer: Boolean) {
+        h.removeCallbacksAndMessages(null)
+        h.postDelayed({
+            if (rehacer) { runCatching { sr?.destroy() }; sr = null }
+            escuchar()
+        }, espera)
     }
 
     fun detener() {
         activo = false
         estado = "detenido"
         h.removeCallbacksAndMessages(null)
+        runCatching { sr?.stopListening() }
         runCatching { sr?.cancel() }
         alParcial("")
+        silenciar(false)
     }
 
     fun cerrar() {
@@ -205,29 +241,54 @@ class Oido(private val ctx: Context, private val alFinal: (String) -> Unit, priv
         sr = null
     }
 
+    private fun llego(b: Bundle?) {
+        val t = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+        alParcial("")
+        if (t.isNotBlank()) alFinal(t)
+        errores = 0
+        if (activo) estado = "escuchando"
+    }
+
     private val oyente = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) { if (activo) estado = "escuchando" }
-        override fun onBeginningOfSpeech() { if (activo) estado = "escuchando" }
+        override fun onBeginningOfSpeech() {}
         override fun onRmsChanged(rmsdB: Float) {}
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() {}
         override fun onEvent(eventType: Int, params: Bundle?) {}
-        override fun onError(error: Int) {
-            if (!activo) return
-            when (error) {
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> { activo = false; estado = "sin permiso de micrófono"; return }
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> { estado = "silencio · el micrófono sigue abierto"; h.postDelayed({ escuchar() }, 120) }
-                else -> { estado = "reabriendo el micrófono…"; h.postDelayed({ reabrir() }, 400) }
-            }
-        }
-        override fun onResults(results: Bundle?) {
-            val t = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-            alParcial("")
-            if (t.isNotBlank()) alFinal(t)
-            h.postDelayed({ escuchar() }, 80)
-        }
         override fun onPartialResults(partialResults: Bundle?) {
             partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let(alParcial)
+        }
+        // Sesión de una sola frase (teléfonos viejos): llegó el resultado, se vuelve a abrir.
+        override fun onResults(results: Bundle?) {
+            llego(results)
+            if (activo) volver(60, false)
+        }
+        // Sesión segmentada: cada trozo llega sin cerrar el micrófono.
+        override fun onSegmentResults(segmentResults: Bundle) { llego(segmentResults) }
+        override fun onEndOfSegmentedSession() { if (activo) volver(60, false) }
+        override fun onError(error: Int) {
+            if (!activo) return
+            val rapido = SystemClock.elapsedRealtime() - abierto < 1500
+            when (error) {
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> { activo = false; estado = "sin permiso de micrófono"; silenciar(false) }
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                    // Silencio: se sigue escuchando, sin cambiar el cartel.
+                    errores = 0
+                    volver(60, false)
+                }
+                12, 13 -> { // idioma no disponible sin conexión
+                    if (sinConexion) { sinConexion = false; volver(300, true) }
+                    else { activo = false; estado = "falta el español en el reconocimiento de voz"; silenciar(false) }
+                }
+                else -> {
+                    errores++
+                    // Si la sesión segmentada falla enseguida, este teléfono no la acepta.
+                    if (segmentado && rapido && errores >= 2) segmentado = false
+                    if (errores > 8) { activo = false; estado = "el micrófono falla (código $error): tocá grabar"; silenciar(false); return }
+                    volver((300L * errores).coerceAtMost(3000L), true)
+                }
+            }
         }
     }
 }
