@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Atajos al mantener apretado el ícono. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="nota" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/atajo_nota">
+        <intent android:action="space.p314b.tallercito.NOTA" android:targetPackage="space.p314b.tallercito"
+            android:targetClass="space.p314b.tallercito.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="poema" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/atajo_poema">
+        <intent android:action="space.p314b.tallercito.POEMA" android:targetPackage="space.p314b.tallercito"
+            android:targetClass="space.p314b.tallercito.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="dictar" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/atajo_dictar">
+        <intent android:action="space.p314b.tallercito.DICTAR" android:targetPackage="space.p314b.tallercito"
+            android:targetClass="space.p314b.tallercito.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="semilla" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/atajo_semilla">
+        <intent android:action="space.p314b.tallercito.SEMILLA" android:targetPackage="space.p314b.tallercito"
+            android:targetClass="space.p314b.tallercito.MainActivity" />
+    </shortcut>
+</shortcuts>

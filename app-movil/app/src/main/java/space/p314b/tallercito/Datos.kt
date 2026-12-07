@@ -35,6 +35,8 @@ data class Borrador(
     /** Solo en los poemas (apartado Verso): los versos con su disposición y los topes de tabulación. */
     val versos: List<Verso>? = null,
     val topes: List<Float>? = null,
+    /** Quedó en la cola: se sube solo cuando vuelve la conexión. */
+    val porSubir: Boolean = false,
 ) {
     val esCopia get() = destino.tipo == "copia"
     val esPoema get() = versos != null
@@ -51,6 +53,7 @@ fun Destino.json() = JSONObject().put("tipo", tipo).put("slug", slug).put("titul
 fun Borrador.json() = JSONObject().put("id", id).put("titulo", titulo)
     .put("partes", JSONArray(partes.map { it.json() }))
     .put("destino", destino.json()).put("creado", creado).put("modificado", modificado)
+    .put("porSubir", porSubir)
     .also { o -> versos?.let { o.put("versos", Poema.versosJson(it)) }; topes?.let { o.put("topes", Poema.topesJson(it)) } }
 
 fun parteDe(o: JSONObject) = Parte(
@@ -71,8 +74,12 @@ fun borradorDe(o: JSONObject): Borrador {
         modificado = o.optString("modificado").ifEmpty { Instant.now().toString() },
         versos = Poema.versosDe(o.optJSONArray("versos")),
         topes = Poema.topesDe(o.optJSONArray("topes")),
+        porSubir = o.optBoolean("porSubir"),
     )
 }
+
+/** Una frase suelta del semillero. */
+data class Semilla(val id: String = UUID.randomUUID().toString(), val texto: String, val fecha: String = Instant.now().toString())
 
 /* ── Memoria local: todo queda en el celular hasta que se sube ── */
 
@@ -100,6 +107,61 @@ class Almacen(ctx: Context) {
 
     fun guardarObras(l: List<ObraSitio>) = escribir("obras.json",
         JSONArray(l.map { JSONObject().put("slug", it.slug).put("titulo", it.titulo).put("tipo", it.tipo) }).toString())
+
+    /* Versiones de cada borrador: versiones/<id>.json, de la más nueva a la más vieja (hasta 40).
+       Mientras se escribe, la más nueva se va pisando; cada 10 minutos queda una fija. */
+    fun versiones(id: String): List<Borrador> = try {
+        val a = JSONArray(leer("versiones/$id.json") ?: "[]")
+        (0 until a.length()).map { borradorDe(a.getJSONObject(it)) }
+    } catch (e: Exception) { emptyList() }
+
+    fun guardarVersion(b: Borrador) {
+        File(dir, "versiones").mkdirs()
+        val hay = runCatching { JSONArray(leer("versiones/${b.id}.json") ?: "[]") }.getOrDefault(JSONArray())
+        val o = b.copy(porSubir = false).json()
+        val desde = hay.optJSONObject(0)?.optString("abierta")?.takeIf { it.isNotEmpty() }
+        val reciente = desde != null && runCatching {
+            java.time.Duration.between(Instant.parse(desde), Instant.parse(b.modificado)).toMinutes() < 10
+        }.getOrDefault(false)
+        val l = mutableListOf<JSONObject>()
+        o.put("abierta", if (reciente) desde else b.modificado)
+        l.add(o)
+        for (k in (if (reciente) 1 else 0) until hay.length()) hay.optJSONObject(k)?.let { l.add(it) }
+        escribir("versiones/${b.id}.json", JSONArray(l.take(40)).toString())
+    }
+
+    fun borrarVersiones(id: String) { File(dir, "versiones/$id.json").delete() }
+
+    fun semillas(): List<Semilla> = try {
+        val a = JSONArray(leer("semillero.json") ?: "[]")
+        (0 until a.length()).map { a.getJSONObject(it).let { o -> Semilla(o.getString("id"), o.getString("texto"), o.optString("fecha")) } }
+    } catch (e: Exception) { emptyList() }
+
+    fun guardarSemillas(l: List<Semilla>) = escribir("semillero.json",
+        JSONArray(l.map { JSONObject().put("id", it.id).put("texto", it.texto).put("fecha", it.fecha) }).toString())
+
+    /** Todo en un solo JSON: borradores, semillero y versiones (para el respaldo). */
+    fun respaldo(): JSONObject {
+        val v = JSONObject()
+        File(dir, "versiones").listFiles()?.forEach { f -> if (f.name.endsWith(".json")) runCatching { v.put(f.name.removeSuffix(".json"), JSONArray(f.readText())) } }
+        return JSONObject().put("app", "tallercito").put("formato", 1).put("fecha", Instant.now().toString())
+            .put("borradores", JSONArray(leer("borradores.json") ?: "[]"))
+            .put("semillero", JSONArray(leer("semillero.json") ?: "[]"))
+            .put("versiones", v)
+    }
+
+    /** Suma las versiones de un respaldo a las que hay (sin repetir). */
+    fun sumarVersiones(v: JSONObject) {
+        File(dir, "versiones").mkdirs()
+        for (id in v.keys()) {
+            if (id.contains('/') || id.contains("..")) continue
+            val nuevas = v.optJSONArray(id) ?: continue
+            val hay = JSONArray(leer("versiones/$id.json") ?: "[]")
+            val vistas = (0 until hay.length()).map { hay.getJSONObject(it).optString("modificado") }.toMutableSet()
+            for (k in 0 until nuevas.length()) nuevas.optJSONObject(k)?.let { o -> if (vistas.add(o.optString("modificado"))) hay.put(o) }
+            escribir("versiones/$id.json", hay.toString())
+        }
+    }
 
     /** Lo que se estaba editando, por si Android cierra la app en el medio. */
     fun sesion(): JSONObject? = try { leer("sesion.json")?.let { JSONObject(it) } } catch (e: Exception) { null }

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget de la pantalla de inicio: cuatro entradas directas. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="horizontal" android:background="#0B0B0B" android:padding="4dp">
+    <TextView android:id="@+id/w_nota" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+        android:gravity="center" android:text="@string/atajo_nota" android:textColor="#E8E2D6" android:textSize="13sp" />
+    <TextView android:id="@+id/w_poema" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+        android:gravity="center" android:text="@string/atajo_poema" android:textColor="#E8E2D6" android:textSize="13sp" />
+    <TextView android:id="@+id/w_dictar" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+        android:gravity="center" android:text="@string/atajo_dictar" android:textColor="#C0392B" android:textSize="13sp" />
+    <TextView android:id="@+id/w_semilla" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+        android:gravity="center" android:text="@string/atajo_semilla" android:textColor="#E8E2D6" android:textSize="13sp" />
+</LinearLayout>

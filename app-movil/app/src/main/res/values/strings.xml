@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">tallercito</string>
+    <string name="atajo_nota">nota</string>
+    <string name="atajo_poema">poema</string>
+    <string name="atajo_dictar">dictar</string>
+    <string name="atajo_semilla">semilla</string>
+    <string name="widget_desc">Entrar a escribir: nota, poema, dictar o semilla</string>
 </resources>
