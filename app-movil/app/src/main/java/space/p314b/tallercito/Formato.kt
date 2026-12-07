@@ -100,7 +100,44 @@ object Formato {
 
     fun textoPlano(html: String): String = aSpanned(html).toString()
 
-    fun palabras(html: String): Int = textoPlano(html).split(Regex("\\s+")).count { it.isNotBlank() }
+    /** Palabras, sin contar las notas al margen (renglones que empiezan con «%»). */
+    fun palabras(html: String): Int = textoPlano(html).split('\n').filter { !it.trimStart().startsWith("%") }
+        .sumOf { r -> r.split(Regex("\\s+")).count { it.isNotBlank() } }
+
+    /** El HTML sin las notas al margen. */
+    fun sinNotas(html: String): String = PARRAFO.replace(html) { m ->
+        if (Html.fromHtml(m.groupValues[2], Html.FROM_HTML_MODE_COMPACT).toString().trimStart().startsWith("%")) "" else m.value
+    }.replace(Regex("\n{2,}"), "\n").trim()
+
+    /** Marca en gris las notas al margen del editor (solo se ve; no se guarda como formato). */
+    fun marcarNotas(e: Editable) {
+        e.getSpans(0, e.length, NotaMargen::class.java).forEach { e.removeSpan(it) }
+        val t = e.toString(); var ini = 0
+        while (ini <= t.length) {
+            var fin = t.indexOf('\n', ini); if (fin < 0) fin = t.length
+            if (t.substring(ini, fin).trimStart().startsWith("%") && fin > ini) e.setSpan(NotaMargen(), ini, fin, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (fin >= t.length) break
+            ini = fin + 1
+        }
+    }
+
+    /** Modo foco: atenúa todo menos la frase o el párrafo donde está el cursor. */
+    fun atenuar(e: Editable, cursor: Int, modo: String) {
+        e.getSpans(0, e.length, Atenuado::class.java).forEach { e.removeSpan(it) }
+        if (modo == "no" || e.isEmpty()) return
+        val t = e.toString(); val p = cursor.coerceIn(0, t.length)
+        var a: Int; var b: Int
+        if (modo == "frase") {
+            a = p; while (a > 0 && t[a - 1] !in ".!?…\n") a--
+            b = p; while (b < t.length && t[b] !in ".!?…\n") b++
+            if (b < t.length && t[b] != '\n') b++
+        } else {
+            a = if (p == 0) 0 else t.lastIndexOf('\n', p - 1) + 1
+            b = t.indexOf('\n', p).let { if (it < 0) t.length else it }
+        }
+        if (a > 0) e.setSpan(Atenuado(), 0, a, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        if (b < t.length) e.setSpan(Atenuado(), b, t.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
 
     /** Formato de un carácter. tam: pasos de 1,25 (−2 … 2); ind: "sup", "sub" o null. */
     private data class F(
@@ -425,6 +462,22 @@ object Formato {
  *  justifica todo cuando todos los párrafos de texto corrido lo están. */
 class Justificado : AlignmentSpan {
     override fun getAlignment(): Layout.Alignment = Layout.Alignment.ALIGN_NORMAL
+}
+
+/** Nota al margen: gris e itálica en el editor. */
+class NotaMargen : android.text.style.CharacterStyle(), android.text.style.UpdateAppearance {
+    override fun updateDrawState(tp: android.text.TextPaint) { tp.color = 0xFF8A8A8A.toInt(); tp.textSkewX = -0.2f }
+}
+
+/** Lo que queda fuera del foco. */
+class Atenuado : android.text.style.CharacterStyle(), android.text.style.UpdateAppearance {
+    override fun updateDrawState(tp: android.text.TextPaint) { tp.alpha = 70 }
+}
+
+/** «Sin vuelta atrás»: no deja borrar (sí escribir). */
+class SinBorrar : android.text.InputFilter {
+    override fun filter(source: CharSequence, start: Int, end: Int, dest: Spanned, dstart: Int, dend: Int): CharSequence? =
+        if (dend > dstart && end - start < dend - dstart) dest.subSequence(dstart, dend) else null
 }
 
 /** Subrayado propio (el del teclado, mientras se compone una palabra, no cuenta). */

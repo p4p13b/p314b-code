@@ -20,7 +20,13 @@ import javax.crypto.spec.GCMParameterSpec
 /* ── Modelo ── */
 
 /** Una parte del borrador: una nota, o un capítulo de una copia del taller. */
-data class Parte(val titulo: String = "", val html: String = "", val origenCapitulo: String? = null)
+data class Parte(val titulo: String = "", val html: String = "", val origenCapitulo: String? = null, val resumen: String = "")
+
+/** Un tramo marcado en el celular que apunta a un texto del sitio: llega al taller como diagonal pendiente. */
+data class Ancla(val texto: String, val parte: Int, val slug: String, val titulo: String)
+
+fun Ancla.json(): JSONObject = JSONObject().put("texto", texto).put("parte", parte).put("hacia", JSONObject().put("slug", slug).put("titulo", titulo))
+fun anclaDe(o: JSONObject) = Ancla(o.optString("texto"), o.optInt("parte"), o.optJSONObject("hacia")?.optString("slug").orEmpty(), o.optJSONObject("hacia")?.optString("titulo").orEmpty())
 
 /** Adónde va al subir: posteo nuevo, sumar a uno del sitio, o copia que vuelve. */
 data class Destino(val tipo: String = "nuevo", val slug: String = "", val titulo: String = "")
@@ -37,6 +43,9 @@ data class Borrador(
     val topes: List<Float>? = null,
     /** Quedó en la cola: se sube solo cuando vuelve la conexión. */
     val porSubir: Boolean = false,
+    val anclas: List<Ancla> = emptyList(),
+    /** Cuaderno (proyecto) al que pertenece; vacío = suelto. */
+    val cuaderno: String = "",
 ) {
     val esCopia get() = destino.tipo == "copia"
     val esPoema get() = versos != null
@@ -47,6 +56,7 @@ data class ObraSitio(val slug: String, val titulo: String, val tipo: String)
 
 fun Parte.json() = JSONObject().put("titulo", titulo).put("html", html)
     .put("origen", origenCapitulo?.let { JSONObject().put("capitulo", it) } ?: JSONObject.NULL)
+    .also { if (resumen.isNotBlank()) it.put("resumen", resumen) }
 
 fun Destino.json() = JSONObject().put("tipo", tipo).put("slug", slug).put("titulo", titulo)
 
@@ -54,11 +64,19 @@ fun Borrador.json() = JSONObject().put("id", id).put("titulo", titulo)
     .put("partes", JSONArray(partes.map { it.json() }))
     .put("destino", destino.json()).put("creado", creado).put("modificado", modificado)
     .put("porSubir", porSubir)
+    .also { o -> if (anclas.isNotEmpty()) o.put("anclas", JSONArray(anclas.map { it.json() })); if (cuaderno.isNotBlank()) o.put("cuaderno", cuaderno) }
     .also { o -> versos?.let { o.put("versos", Poema.versosJson(it)) }; topes?.let { o.put("topes", Poema.topesJson(it)) } }
 
 fun parteDe(o: JSONObject) = Parte(
     o.optString("titulo"), o.optString("html"),
     o.optJSONObject("origen")?.optString("capitulo")?.takeIf { it.isNotEmpty() },
+    o.optString("resumen"),
+)
+
+/** Lo que se sube: sin las notas al margen (párrafos o versos que empiezan con «%»). */
+fun Borrador.paraSubir(): Borrador = copy(
+    partes = partes.map { it.copy(html = Formato.sinNotas(it.html)) },
+    versos = versos?.filter { !it.t.trimStart().startsWith("%") },
 )
 
 fun destinoDe(o: JSONObject?) = if (o == null) Destino() else Destino(o.optString("tipo", "nuevo"), o.optString("slug"), o.optString("titulo"))
@@ -75,6 +93,8 @@ fun borradorDe(o: JSONObject): Borrador {
         versos = Poema.versosDe(o.optJSONArray("versos")),
         topes = Poema.topesDe(o.optJSONArray("topes")),
         porSubir = o.optBoolean("porSubir"),
+        anclas = o.optJSONArray("anclas")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(::anclaDe) } } ?: emptyList(),
+        cuaderno = o.optString("cuaderno"),
     )
 }
 
@@ -83,7 +103,7 @@ data class Semilla(val id: String = UUID.randomUUID().toString(), val texto: Str
 
 /* ── Memoria local: todo queda en el celular hasta que se sube ── */
 
-class Almacen(ctx: Context) {
+class Almacen(val ctx: Context) {
     private val dir = ctx.filesDir
 
     private fun leer(nombre: String): String? = File(dir, nombre).takeIf { it.exists() }?.readText()
