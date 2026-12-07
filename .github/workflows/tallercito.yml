@@ -139,6 +139,24 @@ jobs:
           python3 tocar.py "SEGUIR EDITANDO"
           python3 tocar.py "SÍ"
           python3 tocar.py "GUARDAR BORRADOR"; cap 10-guardado
+          # Apartado Verso: poema con sangrías y el dictado
+          python3 tocar.py "＋ NUEVO"
+          python3 tocar.py "Nuevo poema · Verso"; cap 11-verso
+          python3 tocar.py "Escribí. Enter: verso nuevo." || adb shell input tap 300 700
+          adb shell input text "primer%sverso"; adb shell input keyevent 66
+          adb shell input text "segundo%sverso"
+          python3 tocar.py "⇥" || true
+          adb shell input keyevent 66; adb shell input text "tercero"
+          python3 tocar.py "↳" || true
+          python3 tocar.py "centro" || true
+          adb shell input keyevent 4
+          cap 12-verso-dispuesto
+          python3 tocar.py "● dictar" || true; sleep 3; cap 13-dictar-permiso
+          python3 tocar.py "While using the app" || python3 tocar.py "Mientras la app está en uso" || true
+          sleep 2; adb shell input tap 540 1500; sleep 1; cap 14-dictar
+          python3 tocar.py "← escribir" || adb shell input keyevent 4
+          python3 tocar.py "SIGUIENTE →"; cap 15-verso-destino
+          python3 tocar.py "GUARDAR BORRADOR"; cap 16-verso-guardado
           adb logcat -d > capturas/logcat.txt
           if grep -E "FATAL EXCEPTION" capturas/logcat.txt; then echo "La app se cerró"; exit 1; fi
           adb shell pidof space.p314b.tallercito
