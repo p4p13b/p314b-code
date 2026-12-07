@@ -235,9 +235,9 @@ class Oido(private val ctx: Context, private val alFinal: (String) -> Unit, priv
 /* ── Piezas ── */
 
 @Composable
-private fun Ficha(t: String, on: Boolean = false, color: Color? = null, ancho: Boolean = false, alto: Int = 38, tam: Float = 13f, onClick: () -> Unit) {
+private fun Ficha(t: String, on: Boolean = false, color: Color? = null, ancho: Boolean = false, alto: Int = 38, tam: Float = 13f, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
-        Modifier.heightIn(min = alto.dp).then(if (ancho) Modifier else Modifier.width(42.dp))
+        modifier.heightIn(min = alto.dp).then(if (ancho) Modifier else Modifier.width(42.dp))
             .border(1.dp, if (on) (color ?: c.red) else c.rule)
             .clickable(onClick = onClick).padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
@@ -389,7 +389,7 @@ fun ColumnScope.EditorVerso(est: Estado, ed: Edicion) {
                                     textStyle = estiloVerso(v, c.ink),
                                     cursorBrush = SolidColor(c.red),
                                     decorationBox = { inner ->
-                                        Box(Modifier.fillMaxWidth()) {
+                                        Box(Modifier.fillMaxWidth(), contentAlignment = when (v.al) { "center" -> Alignment.TopCenter; "right" -> Alignment.TopEnd; else -> Alignment.TopStart }) {
                                             if (v.t.isEmpty() && versos.size == 1) Serif("Escribí. Enter: verso nuevo.", Poema.TAM.sp, c.ghost)
                                             inner()
                                         }
@@ -612,10 +612,10 @@ fun ColumnScope.Dictar(est: Estado, ed: Edicion) {
         }
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.weight(1f)) { Ficha("⇥ adentro", ancho = true, color = c.amb, alto = 52, tam = 12f) { hacer("tab") } }
-        Box(Modifier.weight(1f)) { Ficha(",", ancho = true, alto = 52, tam = 22f) { hacer("signo,") } }
-        Box(Modifier.weight(1f)) { Ficha(".", ancho = true, alto = 52, tam = 22f) { hacer("signo.") } }
-        Box(Modifier.weight(1f)) { Ficha(OTROS[otro] + " ↻", ancho = true, alto = 52, tam = 16f) { hacer("signo" + OTROS[otro]); otro = (otro + 1) % OTROS.size } }
+        Ficha("⇥ adentro", ancho = true, color = c.amb, alto = 52, tam = 12f, modifier = Modifier.weight(1.3f)) { hacer("tab") }
+        Ficha(",", ancho = true, alto = 52, tam = 22f, modifier = Modifier.weight(1f)) { hacer("signo,") }
+        Ficha(".", ancho = true, alto = 52, tam = 22f, modifier = Modifier.weight(1f)) { hacer("signo.") }
+        Ficha(OTROS[otro] + " ↻", ancho = true, alto = 52, tam = 16f, modifier = Modifier.weight(1f)) { hacer("signo" + OTROS[otro]); otro = (otro + 1) % OTROS.size }
     }
     Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Mono("el micrófono no se apaga solo · la pantalla queda prendida", 9.sp, c.ghost, modifier = Modifier.weight(1f))
