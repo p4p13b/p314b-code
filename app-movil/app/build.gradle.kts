@@ -18,6 +18,8 @@ android {
         targetSdk = 34
         versionCode = corrida
         versionName = "1.0.$corrida"
+        // Teléfonos de 64 bits (y el emulador de la prueba): la librería de voz pesa menos.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
     // La firma: el almacén que indica TALLERCITO_KS (lo arma el workflow
@@ -59,4 +61,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.2")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
+    // Dictado propio sin conexión (el modelo en español se baja aparte, desde los ajustes).
+    implementation("net.java.dev.jna:jna:5.18.1@aar")
+    implementation("com.alphacephei:vosk-android:0.3.75@aar")
 }

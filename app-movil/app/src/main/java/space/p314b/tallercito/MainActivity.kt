@@ -28,14 +28,22 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
 
-enum class Pantalla { PRINCIPAL, EDITOR, VISTA, DESTINO, VINCULAR, VERSO, DICTAR, VERSIONES, SEMILLERO }
+enum class Pantalla { PRINCIPAL, EDITOR, VISTA, DESTINO, VINCULAR, VERSO, DICTAR, VERSIONES, SEMILLERO, AJUSTES, AUDIOS, CORPUS, ANCLA, ESQUEMA }
 
 /** Lo que se está editando: vive en memoria hasta «guardar borrador». */
 class Edicion(val base: Borrador, val esNuevo: Boolean) {
     var titulo by mutableStateOf(base.titulo)
     val partes = base.partes.map { it.html }.toMutableStateList()
-    val titulosPartes = base.partes.map { it.titulo }
-    val origenes = base.partes.map { it.origenCapitulo }
+    val titulosPartes = base.partes.map { it.titulo }.toMutableStateList()
+    val origenes = base.partes.map { it.origenCapitulo }.toMutableStateList()
+    val resumenes = base.partes.map { it.resumen }.toMutableStateList()
+    val anclas = base.anclas.toMutableStateList()
+    var cuaderno by mutableStateOf(base.cuaderno)
+    /** Modo foco (pantalla sola con el texto) y «sin vuelta atrás» (no deja borrar). */
+    var foco by mutableStateOf(false)
+    var sinBorrar by mutableStateOf(false)
+    /** Cuándo se abrió (para el contador de tiempo). */
+    val abierta = System.currentTimeMillis()
     var idx by mutableIntStateOf(0)
     var sucio by mutableStateOf(false)
     var posteoNuevo by mutableStateOf(base.destino.tipo != "existente")
@@ -60,7 +68,24 @@ class Edicion(val base: Borrador, val esNuevo: Boolean) {
         vista?.let { partes[idx] = Formato.aHtml(it.text) }
     }
 
-    fun json(): JSONObject = JSONObject().put("base", base.json()).put("nuevo", esNuevo).put("titulo", titulo)
+    /** Las partes como están ahora (con títulos, resúmenes y orden). */
+    fun partesActuales(): List<Parte> = partes.indices.map {
+        Parte(titulosPartes.getOrElse(it) { "" }, partes[it], origenes.getOrNull(it), resumenes.getOrElse(it) { "" })
+    }
+
+    /** Intercambia dos partes (esquema). */
+    fun mover(a: Int, b: Int) {
+        if (a !in partes.indices || b !in partes.indices) return
+        fun <T> MutableList<T>.cambiar() { val x = this[a]; this[a] = this[b]; this[b] = x }
+        partes.cambiar(); titulosPartes.cambiar(); origenes.cambiar(); resumenes.cambiar()
+        idx = when (idx) { a -> b; b -> a; else -> idx }
+        for (k in anclas.indices) anclas[k] = anclas[k].let { an -> when (an.parte) { a -> an.copy(parte = b); b -> an.copy(parte = a); else -> an } }
+        sucio = true
+    }
+
+    fun json(): JSONObject = JSONObject()
+        .put("base", base.copy(titulo = titulo, partes = partesActuales(), anclas = anclas.toList(), cuaderno = cuaderno).json())
+        .put("nuevo", esNuevo).put("titulo", titulo)
         .put("partes", JSONArray(partes.toList())).put("idx", idx).put("sucio", sucio)
         .put("posteoNuevo", posteoNuevo).put("elegido", elegido ?: JSONObject.NULL)
         .also { o -> versos?.let { o.put("versos", Poema.versosJson(it)).put("topes", Poema.topesJson(topes)) } }
@@ -71,6 +96,7 @@ class Edicion(val base: Borrador, val esNuevo: Boolean) {
             val b0 = borradorDe(o.getJSONObject("base"))
             val base = Poema.versosDe(o.optJSONArray("versos"))?.let { b0.copy(versos = it, topes = Poema.topesDe(o.optJSONArray("topes")) ?: b0.topes) } ?: b0
             val e = Edicion(base.copy(partes = base.partes.mapIndexed { i, p -> p.copy(html = ps.optString(i, p.html)) }), o.optBoolean("nuevo"))
+            e.titulo = base.titulo
             e.titulo = o.optString("titulo")
             e.idx = o.optInt("idx").coerceIn(0, e.partes.size - 1)
             e.sucio = o.optBoolean("sucio")
@@ -81,7 +107,7 @@ class Edicion(val base: Borrador, val esNuevo: Boolean) {
     }
 }
 
-class Estado(val almacen: Almacen, private val llaves: Llave) {
+class Estado(val almacen: Almacen, private val llaves: Llave, val ajustes: Ajustes) {
     var borradores by mutableStateOf(almacen.borradores())
     var obras by mutableStateOf(almacen.obras())
     var llave by mutableStateOf(llaves.leer())
@@ -97,6 +123,16 @@ class Estado(val almacen: Almacen, private val llaves: Llave) {
     /** Texto que llegó con «compartir» desde otra app: se pregunta adónde va. */
     var compartido by mutableStateOf<String?>(null)
     var pedirExportar: () -> Unit = {}
+    var pedirCarpeta: () -> Unit = {}
+    /** Exportar un borrador: (borrador, "pdf" | "html" | "docx" | "txt"). */
+    var pedirExportarBorrador: (Borrador, String) -> Unit = { _, _ -> }
+    /** El borrador al que se le está eligiendo formato para exportar. */
+    var exportando by mutableStateOf<Borrador?>(null)
+    var pedirGuardarAudio: (java.io.File, String) -> Unit = { _, _ -> }
+    /** De qué borrador se listan los audios (null = todos). */
+    var audiosDe by mutableStateOf<String?>(null)
+    /** El tramo seleccionado que se va a anclar. */
+    var tramo by mutableStateOf("")
     var pedirImportar: () -> Unit = {}
     /** Se muestra «¿Querés descartar el contenido?». */
     var confirmarVolver by mutableStateOf(false)
@@ -141,7 +177,7 @@ class Estado(val almacen: Almacen, private val llaves: Llave) {
     /** Lo que hay en el editor, como borrador (sin cerrar ni sumar a otro). */
     fun armar(e: Edicion): Borrador {
         e.volcar()
-        val partes = e.partes.indices.map { Parte(e.titulosPartes.getOrElse(it) { "" }, e.partes[it], e.origenes.getOrNull(it)) }
+        val partes = e.partesActuales()
         val el = e.elegido
         val destino = when {
             e.base.esCopia -> e.base.destino
@@ -150,7 +186,7 @@ class Estado(val almacen: Almacen, private val llaves: Llave) {
             else -> e.base.destino
         }
         return e.base.copy(titulo = e.titulo.trim(), partes = partes, destino = destino, modificado = Instant.now().toString(),
-            versos = e.versos?.toList(), topes = if (e.versos != null) e.topes else null)
+            versos = e.versos?.toList(), topes = if (e.versos != null) e.topes else null, anclas = e.anclas.toList(), cuaderno = e.cuaderno.trim())
     }
 
     /** Guardado continuo: cada pocos segundos, si hubo cambios, queda en la lista y en sus versiones. */
@@ -166,6 +202,7 @@ class Estado(val almacen: Almacen, private val llaves: Llave) {
         guardarLista(l)
         almacen.guardarVersion(b)
         almacen.guardarSesion(e.json())
+        ajustes.carpeta?.let { Carpeta.copiar(almacen.ctx, it, b) }
         e.sucio = false
     }
 
@@ -230,7 +267,7 @@ class Estado(val almacen: Almacen, private val llaves: Llave) {
         val e = ed ?: return null
         e.volcar()
         val ahora = Instant.now().toString()
-        val partes = e.partes.indices.map { Parte(e.titulosPartes.getOrElse(it) { "" }, e.partes[it], e.origenes.getOrNull(it)) }
+        val partes = e.partesActuales()
         val elegido = e.elegido
         if (!e.base.esCopia && !e.posteoNuevo && elegido == null) return "Elegí a qué posteo se suma."
         val lista = borradores.toMutableList()
@@ -252,7 +289,7 @@ class Estado(val almacen: Almacen, private val llaves: Llave) {
                 else -> elegido!!.removePrefix("sitio:").let { slug -> Destino("existente", slug, obras.find { it.slug == slug }?.titulo ?: slug) }
             }
             val b = e.base.copy(titulo = e.titulo.trim(), partes = partes, destino = destino, modificado = ahora,
-                versos = e.versos?.toList(), topes = if (e.versos != null) e.topes else null)
+                versos = e.versos?.toList(), topes = if (e.versos != null) e.topes else null, anclas = e.anclas.toList(), cuaderno = e.cuaderno.trim())
             if (pos >= 0) lista[pos] = b else lista.add(0, b)
         }
         guardarLista(lista)
@@ -309,7 +346,7 @@ class Estado(val almacen: Almacen, private val llaves: Llave) {
         if (sel.isEmpty()) return
         ocupado = true
         try {
-            val cuerpo = JSONObject().put("borradores", JSONArray(sel.map { it.json().put("idLocal", it.id) }))
+            val cuerpo = JSONObject().put("borradores", JSONArray(sel.map { it.paraSubir().json().put("idLocal", it.id) }))
             val r = withContext(Dispatchers.IO) { Red.pedir("/api/tallercito/subir", cuerpo, l) }
             val ok = r.optJSONArray("ok") ?: JSONArray()
             val subidos = (0 until ok.length()).map { ok.getJSONObject(it).optString("idLocal") }.toSet()
@@ -371,6 +408,33 @@ class MainActivity : ComponentActivity() {
         }.getOrElse { "No se pudo leer ese archivo." }
     }
 
+    private val carpeta = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+            est.ajustes.carpeta = uri.toString(); est.ajustes.guardar()
+            est.borradores.forEach { Carpeta.copiar(this, uri.toString(), it) }
+            est.aviso = "✓ los borradores se copian en esa carpeta"
+        }
+    }
+    private var aExportar: Pair<Borrador, String>? = null
+    private val exportadores = Exportar.MIME.mapValues { (_, mime) ->
+        registerForActivityResult(ActivityResultContracts.CreateDocument(mime)) { uri ->
+            val x = aExportar; aExportar = null
+            if (uri != null && x != null) est.aviso = runCatching {
+                contentResolver.openOutputStream(uri)?.use { Exportar.escribir(this, x.first, x.second, it) }
+                "✓ exportado"
+            }.getOrElse { "No se pudo exportar: ${it.message}" }
+        }
+    }
+    private var audioAGuardar: java.io.File? = null
+    private val guardarAudio = registerForActivityResult(ActivityResultContracts.CreateDocument("audio/wav")) { uri ->
+        val f = audioAGuardar; audioAGuardar = null
+        if (uri != null && f != null) est.aviso = runCatching {
+            contentResolver.openOutputStream(uri)?.use { o -> f.inputStream().use { it.copyTo(o) } }
+            "✓ audio guardado en el teléfono"
+        }.getOrElse { "No se pudo guardar el audio." }
+    }
+
     private val red = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) { runOnUiThread { est.enLinea = true; lifecycleScope.launch { est.sincronizar() } } }
         override fun onLost(network: Network) { runOnUiThread { est.enLinea = hayRed() } }
@@ -385,7 +449,8 @@ class MainActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        est = Estado(Almacen(this), Llave(this))
+        est = Estado(Almacen(this), Llave(this), Ajustes(this))
+        TAM_PANTALLA = est.ajustes.letra
         est.almacen.sesion()?.let { runCatching { val e = Edicion.de(it); est.ed = e; est.pantalla = if (e.versos != null) Pantalla.VERSO else Pantalla.EDITOR } }
         est.enLinea = hayRed()
         // Descartar pide el desbloqueo del celular (PIN, patrón o huella).
@@ -400,6 +465,9 @@ class MainActivity : ComponentActivity() {
             else { alMicrofono = responder; microfono.launch(Manifest.permission.RECORD_AUDIO) }
         }
         est.pedirExportar = { exportar.launch("tallercito-respaldo-" + java.time.LocalDate.now() + ".json") }
+        est.pedirCarpeta = { carpeta.launch(null) }
+        est.pedirExportarBorrador = { b, ext -> aExportar = b to ext; exportadores[ext]?.launch(Exportar.nombre(b, ext)) }
+        est.pedirGuardarAudio = { f, t -> audioAGuardar = f; guardarAudio.launch(t.ifBlank { "audio" }.replace(Regex("[\\/:*?\"<>|]"), "-").take(50) + " " + f.name) }
         est.pedirImportar = { importar.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
         (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).registerDefaultNetworkCallback(red)
         if (savedInstanceState == null) manejar(intent)
@@ -419,6 +487,9 @@ class MainActivity : ComponentActivity() {
             Pantalla.VERSO -> est.pedirVolver()
             Pantalla.DICTAR -> est.pantalla = Pantalla.VERSO
             Pantalla.VINCULAR -> est.pantalla = Pantalla.PRINCIPAL
+            Pantalla.AJUSTES -> est.pantalla = Pantalla.PRINCIPAL
+            Pantalla.AUDIOS, Pantalla.CORPUS -> est.pantalla = when { est.ed?.versos != null -> Pantalla.VERSO; est.ed != null -> Pantalla.EDITOR; else -> Pantalla.PRINCIPAL }
+            Pantalla.ANCLA, Pantalla.ESQUEMA -> est.pantalla = Pantalla.EDITOR
             Pantalla.SEMILLERO -> est.pantalla = if (est.ed != null) Pantalla.EDITOR else Pantalla.PRINCIPAL
             Pantalla.VERSIONES -> est.pantalla = if (est.ed?.versos != null) Pantalla.VERSO else Pantalla.EDITOR
             Pantalla.EDITOR -> est.pedirVolver()
