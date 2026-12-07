@@ -139,7 +139,9 @@ object Formato {
 
     /** Marca en gris las notas al margen del editor (solo se ve; no se guarda como formato). */
     fun marcarNotas(e: Editable) {
-        e.getSpans(0, e.length, NotaMargen::class.java).forEach { e.removeSpan(it) }
+        val viejas = e.getSpans(0, e.length, NotaMargen::class.java)
+        if (viejas.isEmpty() && e.indexOf('%') < 0) return
+        viejas.forEach { e.removeSpan(it) }
         val t = e.toString(); var ini = 0
         while (ini <= t.length) {
             var fin = t.indexOf('\n', ini); if (fin < 0) fin = t.length

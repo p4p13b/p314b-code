@@ -118,7 +118,14 @@ class Almacen(val ctx: Context) {
         (0 until a.length()).map { borradorDe(a.getJSONObject(it)) }
     } catch (e: Exception) { emptyList() }
 
-    fun guardarBorradores(l: List<Borrador>) = escribir("borradores.json", JSONArray(l.map { it.json() }).toString())
+    /** Las escrituras a disco van de a una, fuera de la pantalla (así no se traba al escribir). */
+    private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private fun despues(f: () -> Unit) { io.execute { runCatching(f) } }
+
+    /** Espera a que termine lo pendiente (al salir de la app). */
+    fun esperar() { runCatching { io.submit {}.get(3, java.util.concurrent.TimeUnit.SECONDS) } }
+
+    fun guardarBorradores(l: List<Borrador>) { val copia = l.toList(); despues { escribir("borradores.json", JSONArray(copia.map { it.json() }).toString()) } }
 
     fun obras(): List<ObraSitio> = try {
         val a = JSONArray(leer("obras.json") ?: "[]")
@@ -135,7 +142,9 @@ class Almacen(val ctx: Context) {
         (0 until a.length()).map { borradorDe(a.getJSONObject(it)) }
     } catch (e: Exception) { emptyList() }
 
-    fun guardarVersion(b: Borrador) {
+    fun guardarVersion(b: Borrador) = despues { guardarVersionYa(b) }
+
+    private fun guardarVersionYa(b: Borrador) {
         File(dir, "versiones").mkdirs()
         val hay = runCatching { JSONArray(leer("versiones/${b.id}.json") ?: "[]") }.getOrDefault(JSONArray())
         val o = b.copy(porSubir = false).json()
@@ -185,7 +194,10 @@ class Almacen(val ctx: Context) {
 
     /** Lo que se estaba editando, por si Android cierra la app en el medio. */
     fun sesion(): JSONObject? = try { leer("sesion.json")?.let { JSONObject(it) } } catch (e: Exception) { null }
-    fun guardarSesion(o: JSONObject?) { if (o == null) File(dir, "sesion.json").delete() else escribir("sesion.json", o.toString()) }
+    fun guardarSesion(o: JSONObject?) {
+        val t = o?.toString()
+        despues { if (t == null) File(dir, "sesion.json").delete() else escribir("sesion.json", t) }
+    }
 }
 
 /* ── La llave del celular, cifrada con el almacén de claves de Android ── */
