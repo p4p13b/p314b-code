@@ -44,6 +44,9 @@ class Edicion(val base: Borrador, val esNuevo: Boolean) {
     var sinBorrar by mutableStateOf(false)
     /** Cuándo se abrió (para el contador de tiempo). */
     val abierta = System.currentTimeMillis()
+    /** Última tecla y último guardado (el guardado continuo espera una pausa al escribir). */
+    var tocado = 0L
+    var guardadoEn = System.currentTimeMillis()
     var idx by mutableIntStateOf(0)
     var sucio by mutableStateOf(false)
     var posteoNuevo by mutableStateOf(base.destino.tipo != "existente")
@@ -193,9 +196,9 @@ class Estado(val almacen: Almacen, private val llaves: Llave, val ajustes: Ajust
     fun autoguardar() {
         val e = ed ?: return
         if (!e.sucio) return
-        val vacio = e.titulo.isBlank() && e.partes.all { Formato.textoPlano(it).isBlank() } && (e.versos?.all { it.t.isBlank() } ?: true)
-        if (vacio) return
         val b = armar(e)
+        val vacio = b.titulo.isBlank() && b.partes.all { Formato.textoPlano(it.html).isBlank() } && (b.versos?.all { it.t.isBlank() } ?: true)
+        if (vacio) return
         val l = borradores.toMutableList()
         val pos = l.indexOfFirst { it.id == b.id }
         if (pos >= 0) l[pos] = b.copy(porSubir = l[pos].porSubir) else l.add(0, b)
@@ -204,6 +207,7 @@ class Estado(val almacen: Almacen, private val llaves: Llave, val ajustes: Ajust
         almacen.guardarSesion(e.json())
         ajustes.carpeta?.let { Carpeta.copiar(almacen.ctx, it, b) }
         e.sucio = false
+        e.guardadoEn = System.currentTimeMillis()
     }
 
     /** Vuelve a una versión anterior: lo de ahora queda guardado como versión. */
@@ -529,6 +533,7 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         est.autoguardar()
         est.ed?.let { it.volcar(); est.almacen.guardarSesion(it.json()) }
+        est.almacen.esperar()
     }
 
     override fun onDestroy() {

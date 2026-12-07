@@ -92,7 +92,13 @@ fun App(est: Estado, atras: () -> Unit) {
     }
     // Guardado continuo: cada 3 segundos, si hubo cambios.
     LaunchedEffect(est.ed) {
-        while (est.ed != null) { delay(3000); est.autoguardar() }
+        // Guarda en una pausa al escribir (1,5 s sin teclas) o, si no hay pausa, cada 20 s.
+        while (est.ed != null) {
+            delay(1000)
+            val e = est.ed ?: break
+            val ahora = System.currentTimeMillis()
+            if (e.sucio && (ahora - e.tocado > 1500 || ahora - e.guardadoEn > 20000)) est.autoguardar()
+        }
     }
     DialogoCompartido(est)
     DialogoExportar(est)
@@ -473,7 +479,7 @@ fun ColumnScope.Editor(est: Estado, ed: Edicion) {
                             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) { if (tag != "cargando") ed.historial.alTipear(this@apply) }
                             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
                             override fun afterTextChanged(s: Editable?) {
-                                if (tag != "cargando") ed.sucio = true
+                                if (tag != "cargando") { ed.sucio = true; ed.tocado = System.currentTimeMillis() }
                                 s?.let { Formato.marcarNotas(it) }
                             }
                         })
@@ -516,7 +522,8 @@ fun ColumnScope.Editor(est: Estado, ed: Edicion) {
 
 /** «N pal. · M min» (sin contar las notas al margen). */
 private fun contador(ed: Edicion): String {
-    val pal = ed.vista?.let { Formato.palabras(Formato.aHtml(it.text)) } ?: Formato.palabras(ed.partes[ed.idx])
+    val pal = ed.vista?.let { v -> v.text.split('\n').filter { !it.trimStart().startsWith("%") }.sumOf { r -> r.split(' ', '\t').count { it.isNotBlank() } } }
+        ?: Formato.palabras(ed.partes[ed.idx])
     val min = ((System.currentTimeMillis() - ed.abierta) / 60000).toInt()
     return "$pal pal. · $min min"
 }

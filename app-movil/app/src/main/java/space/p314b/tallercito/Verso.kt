@@ -362,7 +362,7 @@ fun ColumnScope.EditorVerso(est: Estado, ed: Edicion) {
     LaunchedEffect(enfocar) { enfocar?.let { id -> runCatching { focos[id]?.requestFocus() }; enfocar = null } }
 
     val sel = ed.sel.coerceIn(0, versos.lastIndex)
-    fun cambiar(k: Int = sel, f: (Verso) -> Verso) { if (k in versos.indices) { versos[k] = f(versos[k]); ed.sucio = true } }
+    fun cambiar(k: Int = sel, f: (Verso) -> Verso) { if (k in versos.indices) { versos[k] = f(versos[k]); ed.sucio = true; ed.tocado = System.currentTimeMillis() } }
     fun anchoEm(v: Verso): Float = medidor.measure(v.t, TextStyle(fontSize = Poema.TAM.sp, fontFamily = Garamond,
         fontStyle = if (v.i) FontStyle.Italic else FontStyle.Normal)).size.width / emPx
 

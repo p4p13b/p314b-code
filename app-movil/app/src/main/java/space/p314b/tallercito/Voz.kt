@@ -58,10 +58,9 @@ interface Escucha {
  *  y «guardar audio», lo que se dice queda también en un .wav del borrador. */
 fun crearEscucha(ctx: Context, borradorId: String, alFinal: (String) -> Unit, alParcial: (String) -> Unit): Escucha {
     val aj = Ajustes(ctx)
-    if (aj.motor == "propio") {
-        val m = MotorPropio.cargar(ctx)
-        if (m != null) return OidoPropio(m, if (aj.guardarAudio) Audios.nuevo(ctx, borradorId) else null, alFinal, alParcial)
-    }
+    // El modelo se carga recién al empezar a escuchar, y fuera de la pantalla (tarda unos segundos).
+    if (aj.motor == "propio" && MotorPropio.listo(ctx))
+        return OidoPropio(ctx.applicationContext, if (aj.guardarAudio) { { Audios.nuevo(ctx, borradorId) } } else null, alFinal, alParcial)
     return Oido(ctx, alFinal, alParcial)
 }
 
@@ -127,8 +126,9 @@ object MotorPropio {
 }
 
 class OidoPropio(
-    private val modelo: Model,
-    private val grabarEn: File?,
+    private val ctx: Context,
+    /** Da el archivo nuevo para cada grabación (null = no grabar). */
+    private val grabarEn: (() -> File)?,
     private val alFinal: (String) -> Unit,
     private val alParcial: (String) -> Unit,
 ) : Escucha {
@@ -143,8 +143,15 @@ class OidoPropio(
     override fun empezar() {
         if (activo) return
         activo = true; corriendo = true
-        estado = if (grabarEn != null) "escuchando y grabando" else "escuchando"
+        estado = "preparando el micrófono…"
+        val previo = hilo
         hilo = Thread {
+            // Si la grabación anterior todavía se está cerrando, se espera acá (no en la pantalla).
+            runCatching { previo?.join(5000) }
+            val modelo = MotorPropio.cargar(ctx)
+            if (modelo == null) { h.post { estado = "no se pudo cargar el modelo de voz"; activo = false }; return@Thread }
+            if (!corriendo) return@Thread
+            h.post { if (activo) estado = if (grabarEn != null) "escuchando y grabando" else "escuchando" }
             val tasa = 16000
             var rec: AudioRecord? = null
             var rz: Recognizer? = null
@@ -153,7 +160,8 @@ class OidoPropio(
                 val min = AudioRecord.getMinBufferSize(tasa, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, tasa, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 16384))
                 rz = Recognizer(modelo, tasa.toFloat())
-                wav = grabarEn?.let { Wav(it, tasa) }
+                wav = grabarEn?.let { Wav(it(), tasa) }
+                var ultParcial = ""
                 val buf = ShortArray(2048)
                 rec.startRecording()
                 while (corriendo) {
@@ -165,7 +173,8 @@ class OidoPropio(
                         h.post { alParcial(""); if (t.isNotBlank()) alFinal(t) }
                     } else {
                         val p = JSONObject(rz.partialResult).optString("partial")
-                        h.post { alParcial(p) }
+                        // Solo cuando cambia: si no, la pantalla se redibuja muchas veces por segundo.
+                        if (p != ultParcial) { ultParcial = p; h.post { alParcial(p) } }
                     }
                 }
                 val t = JSONObject(rz.finalResult).optString("text")
@@ -184,8 +193,7 @@ class OidoPropio(
         corriendo = false
         activo = false
         estado = if (grabarEn != null) "detenido · audio guardado" else "detenido"
-        runCatching { hilo?.join(2000) }
-        hilo = null
+        // No se espera al hilo: termina solo (cierra el audio y manda lo último que oyó).
     }
 
     override fun cerrar() = detener()
@@ -230,24 +238,29 @@ object Audios {
 
 /* ── Escuchar el texto leído por la voz del teléfono ── */
 
-class Lector(ctx: Context) {
+class Lector(private val ctx: Context) {
     var hablando by mutableStateOf(false)
         private set
     private var listo = false
-    private lateinit var tts: TextToSpeech
-    init {
-        tts = TextToSpeech(ctx.applicationContext) { ok ->
-            listo = ok == TextToSpeech.SUCCESS
-            if (listo) {
-                val r = tts.setLanguage(Locale("es", "AR"))
-                if (r < TextToSpeech.LANG_AVAILABLE) tts.setLanguage(Locale("es"))
+    private var pendiente: List<String>? = null
+    /** La voz del teléfono se prende recién la primera vez que se usa. */
+    private var tts: TextToSpeech? = null
+
+    private fun motor(): TextToSpeech = tts ?: TextToSpeech(ctx.applicationContext) { ok ->
+        listo = ok == TextToSpeech.SUCCESS
+        if (listo) {
+            tts?.let { t ->
+                val r = t.setLanguage(Locale("es", "AR"))
+                if (r < TextToSpeech.LANG_AVAILABLE) t.setLanguage(Locale("es"))
             }
-        }
-    }
+            pendiente?.let { pendiente = null; leer(it) }
+        } else { hablando = false; pendiente = null }
+    }.also { tts = it }
 
     /** Lee cada renglón con una pausa corta entre uno y otro. */
     fun leer(renglones: List<String>) {
-        if (!listo) return
+        val tts = motor()
+        if (!listo) { pendiente = renglones; hablando = true; return }
         tts.stop()
         hablando = true
         renglones.forEachIndexed { i, r ->
@@ -262,6 +275,6 @@ class Lector(ctx: Context) {
         })
     }
 
-    fun parar() { tts.stop(); hablando = false }
-    fun cerrar() { tts.stop(); tts.shutdown() }
+    fun parar() { pendiente = null; tts?.stop(); hablando = false }
+    fun cerrar() { pendiente = null; tts?.stop(); tts?.shutdown(); tts = null }
 }
