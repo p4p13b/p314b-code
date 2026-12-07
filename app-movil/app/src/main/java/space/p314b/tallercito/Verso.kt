@@ -160,10 +160,10 @@ object Poema {
    aviso silenciados y esperas que crecen si el reconocedor falla seguido,
    para que no quede abriendo y cerrando. */
 
-class Oido(private val ctx: Context, private val alFinal: (String) -> Unit, private val alParcial: (String) -> Unit) {
-    var activo by mutableStateOf(false)
+class Oido(private val ctx: Context, private val alFinal: (String) -> Unit, private val alParcial: (String) -> Unit) : Escucha {
+    override var activo by mutableStateOf(false)
         private set
-    var estado by mutableStateOf("detenido")
+    override var estado by mutableStateOf("detenido")
     private var sr: SpeechRecognizer? = null
     private val h = Handler(Looper.getMainLooper())
     private val audio = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -201,7 +201,7 @@ class Oido(private val ctx: Context, private val alFinal: (String) -> Unit, priv
         }
     }
 
-    fun empezar() {
+    override fun empezar() {
         if (!disponible()) { estado = "este teléfono no tiene reconocimiento de voz"; return }
         activo = true
         errores = 0
@@ -225,7 +225,7 @@ class Oido(private val ctx: Context, private val alFinal: (String) -> Unit, priv
         }, espera)
     }
 
-    fun detener() {
+    override fun detener() {
         activo = false
         estado = "detenido"
         h.removeCallbacksAndMessages(null)
@@ -235,7 +235,7 @@ class Oido(private val ctx: Context, private val alFinal: (String) -> Unit, priv
         silenciar(false)
     }
 
-    fun cerrar() {
+    override fun cerrar() {
         detener()
         runCatching { sr?.destroy() }
         sr = null
@@ -348,6 +348,7 @@ private fun Regla(ed: Edicion, emPx: Float) {
 
 @Composable
 fun ColumnScope.EditorVerso(est: Estado, ed: Edicion) {
+    val ctxVerso = androidx.compose.ui.platform.LocalContext.current
     val versos = ed.versos ?: return
     val col = c
     val dens = LocalDensity.current
@@ -492,9 +493,20 @@ fun ColumnScope.EditorVerso(est: Estado, ed: Edicion) {
             }
         }
     }
+    val lector = remember { Lector(ctxVerso) }
+    DisposableEffect(Unit) { onDispose { lector.cerrar() } }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Mono(if (lector.hablando) "■ parar" else "▷ escuchar", 11.sp, c.red, mayus = true, modifier = Modifier.clickable {
+            if (lector.hablando) lector.parar() else lector.leer(versos.map { it.t }.filter { !it.trimStart().startsWith("%") })
+        }.padding(vertical = 6.dp))
+        Mono("versiones", 11.sp, c.red, mayus = true, modifier = Modifier.clickable { lector.parar(); ed.volcar(); est.pantalla = Pantalla.VERSIONES }.padding(vertical = 6.dp))
+        Mono("audios", 11.sp, c.red, mayus = true, modifier = Modifier.clickable { lector.parar(); est.audiosDe = ed.base.id; est.pantalla = Pantalla.AUDIOS }.padding(vertical = 6.dp))
+        Mono("exportar", 11.sp, c.red, mayus = true, modifier = Modifier.clickable { ed.volcar(); est.exportando = est.armar(ed) }.padding(vertical = 6.dp))
+        Mono("% = nota al margen", 11.sp, c.ghost, mayus = true, modifier = Modifier.padding(vertical = 6.dp))
+    }
     Abajo2 {
-        Mono(if (ed.sucio) "sin guardar" else "guardado", 10.sp, if (ed.sucio) c.amb else c.muted, mayus = true, modifier = Modifier.weight(1f))
-        Boton("siguiente →") { ed.volcar(); est.pantalla = Pantalla.DESTINO }
+        Mono(if (ed.sucio) "guardando…" else "guardado", 10.sp, if (ed.sucio) c.amb else c.muted, mayus = true, modifier = Modifier.weight(1f))
+        Boton("siguiente →") { lector.parar(); ed.volcar(); est.pantalla = Pantalla.DESTINO }
     }
 }
 
@@ -544,7 +556,7 @@ fun ColumnScope.Dictar(est: Estado, ed: Edicion) {
         if (nuevo.isNotBlank()) { cambiarUltimo { it.copy(t = pegar(it.t, nuevo)) }; consumido = parcial }
     }
     val oido = remember {
-        Oido(ctx,
+        crearEscucha(ctx, ed.base.id,
             alFinal = { t ->
                 val resto = quitarPrefijo(t, consumido)
                 consumido = ""

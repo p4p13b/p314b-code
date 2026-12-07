@@ -83,6 +83,11 @@ fun App(est: Estado, atras: () -> Unit) {
             Pantalla.DICTAR -> est.ed?.let { Dictar(est, it) } ?: Principal(est)
             Pantalla.VERSIONES -> est.ed?.let { Versiones(est, it) } ?: Principal(est)
             Pantalla.SEMILLERO -> Semillero(est)
+            Pantalla.AJUSTES -> AjustesPantalla(est)
+            Pantalla.AUDIOS -> AudiosPantalla(est)
+            Pantalla.CORPUS -> CorpusPantalla(est)
+            Pantalla.ANCLA -> est.ed?.let { AnclaPantalla(est, it) } ?: Principal(est)
+            Pantalla.ESQUEMA -> est.ed?.let { EsquemaPantalla(est, it) } ?: Principal(est)
         }
     }
     // Guardado continuo: cada 3 segundos, si hubo cambios.
@@ -90,6 +95,7 @@ fun App(est: Estado, atras: () -> Unit) {
         while (est.ed != null) { delay(3000); est.autoguardar() }
     }
     DialogoCompartido(est)
+    DialogoExportar(est)
     if (est.confirmarVolver) {
         Dialogo(
             "¿Querés descartar el contenido?",
@@ -165,6 +171,16 @@ fun ColumnScope.Principal(est: Estado) {
                 Box(Modifier.weight(1f))
                 Mono("→", 13.sp, c.muted)
             }
+            Row(Modifier.fillMaxWidth().background(c.bg2).border(1.dp, c.rule).clickable { menu = false; est.pantalla = Pantalla.CORPUS }.padding(14.dp)) {
+                Serif("Tus textos · leer y citar", 17.sp, c.soft, italic = true)
+                Box(Modifier.weight(1f))
+                Mono("→", 13.sp, c.muted)
+            }
+            Row(Modifier.fillMaxWidth().background(c.bg2).border(1.dp, c.rule).clickable { menu = false; est.pantalla = Pantalla.AJUSTES }.padding(14.dp)) {
+                Serif("Ajustes · dictado, audios, carpeta", 17.sp, c.soft, italic = true)
+                Box(Modifier.weight(1f))
+                Mono("→", 13.sp, c.muted)
+            }
             Row(Modifier.fillMaxWidth().background(c.bg2).border(1.dp, c.rule).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Mono("respaldo", 11.sp, c.muted, mayus = true, modifier = Modifier.weight(1f))
                 Mono("guardar ↓", 11.sp, c.red, mayus = true, modifier = Modifier.clickable { menu = false; est.pedirExportar() }.padding(6.dp))
@@ -187,7 +203,7 @@ fun ColumnScope.Principal(est: Estado) {
                 decorationBox = { inner -> Box { if (buscar.isEmpty()) Serif("buscar en todos los borradores…", 15.sp, c.ghost, italic = true); inner() } })
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            listOf("todos", "notas", "verso", "copias", "en cola").forEach { f ->
+            (listOf("todos", "notas", "verso", "copias", "en cola") + est.borradores.map { it.cuaderno }.filter { it.isNotBlank() }.distinct().map { "▣ $it" }).forEach { f ->
                 Mono(f, 10.sp, if (filtro == f) c.red else c.ghost, mayus = true, modifier = Modifier.clickable { filtro = f }.padding(horizontal = 8.dp, vertical = 8.dp))
             }
         }
@@ -203,7 +219,8 @@ fun ColumnScope.Principal(est: Estado) {
                     "verso" -> b.esPoema
                     "copias" -> b.esCopia
                     "en cola" -> b.porSubir
-                    else -> true
+                    "todos" -> true
+                    else -> b.cuaderno == filtro.removePrefix("▣ ")
                 } && (q.isEmpty() || sinTildes(b.titulo + " " + parrafosDe(b).joinToString(" ")).contains(q))
             }
             items(visibles, key = { it.id }) { b ->
@@ -220,7 +237,7 @@ fun ColumnScope.Principal(est: Estado) {
                         }
                         val partes = if (b.partes.size > 1) "${b.partes.size} partes" else null
                         val poema = b.versos?.let { vs -> "verso · ${vs.count { it.t.isNotBlank() }} versos" }
-                        Mono(listOfNotNull(if (b.porSubir) "↑ en cola" else null, poema, dest, partes, "modificado ${fecha(b.modificado)}", "$pal pal.").joinToString(" · "), 11.sp,
+                        Mono(listOfNotNull(if (b.porSubir) "↑ en cola" else null, b.cuaderno.takeIf { it.isNotBlank() }?.let { "▣ $it" }, poema, dest, partes, "modificado ${fecha(b.modificado)}", "$pal pal.").joinToString(" · "), 11.sp,
                             if (b.esCopia) c.amb else c.muted)
                     }
                     Ancho(10)
@@ -267,7 +284,7 @@ fun ColumnScope.Editor(est: Estado, ed: Edicion) {
     val ctx = LocalContext.current
     var parcial by remember { mutableStateOf("") }
     val oido = remember {
-        Oido(ctx, alFinal = { t ->
+        crearEscucha(ctx, ed.base.id, alFinal = { t ->
             ed.vista?.let { v ->
                 ed.historial.antes(v)
                 val p = v.selectionStart.coerceAtLeast(0)
@@ -277,17 +294,29 @@ fun ColumnScope.Editor(est: Estado, ed: Edicion) {
             }
         }, alParcial = { parcial = it })
     }
-    DisposableEffect(Unit) { onDispose { oido.cerrar() } }
-    fun salir(a: Pantalla) { oido.cerrar(); ed.vista?.let { ed.cursor = it.selectionStart }; ed.volcar(); est.pantalla = a }
+    val lector = remember { Lector(ctx) }
+    DisposableEffect(Unit) { onDispose { oido.cerrar(); lector.cerrar() } }
+    val aj = est.ajustes
+    fun salir(a: Pantalla) { oido.cerrar(); lector.parar(); ed.vista?.let { ed.cursor = it.selectionStart }; ed.volcar(); est.pantalla = a }
     val col = c
     // Con el teclado abierto y escribiendo en el cuadro, se esconde todo lo que no es el texto.
     var alto by remember { mutableIntStateOf(0) }
     var foco by remember { mutableStateOf(false) }
     val altoPantalla = LocalConfiguration.current.screenHeightDp
     val dens = LocalDensity.current.density
-    val compacto = foco && alto > 0 && alto / dens < altoPantalla * 0.65f
+    val compacto = ed.foco || (foco && alto > 0 && alto / dens < altoPantalla * 0.65f)
+    if (ed.foco) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Mono("× salir del foco", 11.sp, c.muted, mayus = true, modifier = Modifier.clickable { ed.foco = false; ed.sinBorrar = false; ed.vista?.let { v -> Formato.atenuar(v.text, 0, "no"); v.filters = arrayOf(); v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, v.paddingTop) } }.padding(4.dp))
+            Box(Modifier.weight(1f))
+            Mono(if (ed.sinBorrar) "● sin vuelta atrás" else "○ sin vuelta atrás", 11.sp, if (ed.sinBorrar) c.red else c.ghost, mayus = true, modifier = Modifier.clickable {
+                ed.sinBorrar = !ed.sinBorrar
+                ed.vista?.filters = if (ed.sinBorrar) arrayOf(SinBorrar()) else arrayOf()
+            }.padding(4.dp))
+        }
+    } else
     Arriba("← principal", if (ed.base.esCopia) "copia · borrador" else if (ed.partes.size > 1) "acumulado · borrador" else "nota · borrador",
-        alIzq = { ed.volcar(); est.pedirVolver() })
+        alIzq = { oido.cerrar(); lector.parar(); ed.volcar(); est.pedirVolver() })
     Column(Modifier.weight(1f).onSizeChanged { alto = it.height }.padding(horizontal = 16.dp)) {
         if (!compacto) {
         Hueco(12)
@@ -302,6 +331,16 @@ fun ColumnScope.Editor(est: Estado, ed: Edicion) {
         Linea()
         Hueco(6)
         Mono("creado ${fecha(ed.base.creado)}" + (if (!ed.esNuevo) " · modificado ${fecha(ed.base.modificado)}" else "") + " · sin categoría", 10.5.sp, c.ghost)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Mono("cuaderno ", 10.5.sp, c.ghost)
+            BasicTextField(ed.cuaderno, { ed.cuaderno = it; ed.sucio = true }, Modifier.weight(1f).padding(vertical = 4.dp), singleLine = true,
+                textStyle = TextStyle(color = c.red, fontSize = 12.sp, fontFamily = Garamond, fontStyle = FontStyle.Italic), cursorBrush = SolidColor(c.red),
+                decorationBox = { inner -> Box { if (ed.cuaderno.isEmpty()) Serif("ninguno (escribí un nombre para agrupar)", 12.sp, c.ghost, italic = true); inner() } })
+        }
+        val cuadernos = est.borradores.map { it.cuaderno }.filter { it.isNotBlank() && it != ed.cuaderno }.distinct()
+        if (cuadernos.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState())) {
+            cuadernos.forEach { k -> Mono(k, 10.sp, c.muted, mayus = true, modifier = Modifier.clickable { ed.cuaderno = k; ed.sucio = true }.padding(end = 10.dp, bottom = 4.dp)) }
+        }
         }
         if (ed.partes.size > 1) {
             Hueco(if (compacto) 6 else 10)
@@ -339,7 +378,8 @@ fun ColumnScope.Editor(est: Estado, ed: Edicion) {
         var panel by remember { mutableStateOf<String?>(null) }
         fun op(f: (EditorTexto) -> Unit) { ed.vista?.let { ed.historial.antes(it); f(it); justificar(it); ed.sucio = true; tick++ } }
         fun volverA(f: (EditorTexto) -> Boolean) { ed.vista?.let { if (f(it)) { justificar(it); ed.sucio = true; tick++ } } }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = if (compacto) 2.dp else 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (!ed.foco) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = if (compacto) 2.dp else 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Tecla("◐ foco", false, ancho = true) { ed.foco = true; panel = null; ed.vista?.let { v -> enfocar(v, aj.foco) } }
             Tecla("↶", false, apagada = !ed.historial.puedeDeshacer) { volverA { ed.historial.deshacer(it) } }
             Tecla("↷", false, apagada = !ed.historial.puedeRehacer) { volverA { ed.historial.rehacer(it) } }
             Tecla(if (oido.activo) "■ dictado" else "🎙 dictar", oido.activo, ancho = true) {
@@ -364,9 +404,27 @@ fun ColumnScope.Editor(est: Estado, ed: Edicion) {
             Tecla("Aa", false) { op { Formato.cambiarCaja(it) } }
             Tecla("N", false) { op { Formato.normal(it) } }
             Tecla("semillas · ${est.semillas.size}", false, ancho = true) { salir(Pantalla.SEMILLERO) }
+            Tecla(if (lector.hablando) "■ parar" else "▷ escuchar", lector.hablando, ancho = true) {
+                if (lector.hablando) lector.parar() else ed.vista?.let { v -> lector.leer(v.text.toString().split('\n').filter { !it.trimStart().startsWith("%") }) }
+            }
+            if (ed.partes.size > 1) Tecla("esquema", false, ancho = true) { salir(Pantalla.ESQUEMA) }
+            Tecla("anclas · ${ed.anclas.size}", false, ancho = true) { est.tramo = ""; salir(Pantalla.ANCLA) }
+            Tecla("tus textos", false, ancho = true) { salir(Pantalla.CORPUS) }
+            Tecla("exportar", false, ancho = true) { ed.volcar(); est.exportando = est.armar(ed) }
+            Tecla("audios", false, ancho = true) { est.audiosDe = ed.base.id; salir(Pantalla.AUDIOS) }
+            Tecla("% nota al margen", false, ancho = true) {
+                ed.vista?.let { v ->
+                    ed.historial.antes(v)
+                    val t = v.text.toString(); val p = v.selectionStart.coerceAtLeast(0)
+                    val ini = if (p == 0) 0 else t.lastIndexOf('\n', p - 1) + 1
+                    if (t.startsWith("%", ini)) v.text.delete(ini, (ini + 1 + (if (t.startsWith("% ", ini)) 1 else 0)).coerceAtMost(t.length))
+                    else v.text.insert(ini, "% ")
+                    Formato.marcarNotas(v.text); ed.sucio = true
+                }
+            }
         }
         if (oido.activo) Mono(parcial.ifEmpty { oido.estado }, 11.sp, c.red, modifier = Modifier.padding(bottom = 4.dp))
-        when (panel) {
+        if (!ed.foco) when (panel) {
             "letra" -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Formato.FAMILIAS.forEach { f -> Tecla(Formato.NOMBRE_FAMILIA[f] ?: f, fam == f, ancho = true) { op { Formato.fuente(it, f) } } }
             }
@@ -414,9 +472,28 @@ fun ColumnScope.Editor(est: Estado, ed: Edicion) {
                         addTextChangedListener(object : TextWatcher {
                             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) { if (tag != "cargando") ed.historial.alTipear(this@apply) }
                             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
-                            override fun afterTextChanged(s: Editable?) { if (tag != "cargando") ed.sucio = true }
+                            override fun afterTextChanged(s: Editable?) {
+                                if (tag != "cargando") ed.sucio = true
+                                s?.let { Formato.marcarNotas(it) }
+                            }
                         })
-                        alMoverSeleccion = { tick++ }
+                        Formato.marcarNotas(text)
+                        if (ed.sinBorrar) filters = arrayOf(SinBorrar())
+                        alMoverSeleccion = { tick++; if (ed.foco) enfocar(this, aj.foco) }
+                        // «anclar» en la barra de selección: el tramo apunta a un texto del sitio.
+                        customSelectionActionModeCallback = object : android.view.ActionMode.Callback {
+                            override fun onCreateActionMode(m: android.view.ActionMode, menu: android.view.Menu): Boolean { menu.add(0, 8, 0, "anclar"); return true }
+                            override fun onPrepareActionMode(m: android.view.ActionMode, menu: android.view.Menu) = false
+                            override fun onActionItemClicked(m: android.view.ActionMode, item: android.view.MenuItem): Boolean {
+                                if (item.itemId != 8) return false
+                                val t = text.subSequence(selectionStart.coerceAtLeast(0), selectionEnd.coerceAtLeast(0)).toString().trim()
+                                m.finish()
+                                if (t.isNotBlank()) { est.tramo = t; salir(Pantalla.ANCLA) }
+                                return true
+                            }
+                            override fun onDestroyActionMode(m: android.view.ActionMode) {}
+                        }
+                        if (ed.foco) post { enfocar(this, aj.foco) }
                         ed.vista = this
                     }
                 },
@@ -426,15 +503,37 @@ fun ColumnScope.Editor(est: Estado, ed: Edicion) {
         }
         Hueco(4)
     }
+    if (aj.contador && compacto) Mono(contador(ed), 10.sp, c.ghost, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
     if (!compacto) Abajo {
-        Mono(if (ed.sucio) "guardando…" else "guardado", 10.sp, if (ed.sucio) c.amb else c.muted, mayus = true, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+            Mono(if (ed.sucio) "guardando…" else "guardado", 10.sp, if (ed.sucio) c.amb else c.muted, mayus = true)
+            if (aj.contador) Mono(contador(ed), 10.sp, c.ghost)
+        }
         Boton("versiones", primario = false) { salir(Pantalla.VERSIONES) }
         Boton("vista previa →") { salir(Pantalla.VISTA) }
     }
 }
 
+/** «N pal. · M min» (sin contar las notas al margen). */
+private fun contador(ed: Edicion): String {
+    val pal = ed.vista?.let { Formato.palabras(Formato.aHtml(it.text)) } ?: Formato.palabras(ed.partes[ed.idx])
+    val min = ((System.currentTimeMillis() - ed.abierta) / 60000).toInt()
+    return "$pal pal. · $min min"
+}
+
+/** Foco: atenúa y lleva la línea del cursor a la mitad de la pantalla (como en máquina de escribir). */
+internal fun enfocar(v: EditorTexto, modo: String) {
+    Formato.atenuar(v.text, v.selectionStart, modo)
+    val alto = v.height
+    if (alto > 0 && v.paddingBottom < alto / 2) v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, alto / 2)
+    val l = v.layout ?: return
+    val linea = l.getLineForOffset(v.selectionStart.coerceAtLeast(0))
+    val y = l.getLineTop(linea) + v.paddingTop - alto / 2 + l.getLineBottom(linea).minus(l.getLineTop(linea)) / 2
+    v.scrollTo(0, y.coerceAtLeast(0))
+}
+
 /** Tamaño de la letra en pantalla (solo se ve así en el celular; el posteo no cambia). */
-internal const val TAM_PANTALLA = 15f
+internal var TAM_PANTALLA = 15f
 
 /** Android justifica el cuadro entero: se activa cuando todo el texto corrido está justificado. */
 internal fun justificar(v: TextView) {
