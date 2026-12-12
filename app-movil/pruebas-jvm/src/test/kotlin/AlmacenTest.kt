@@ -57,4 +57,23 @@ class AlmacenTest {
         for (k in listOf("idLocal", "titulo", "partes", "destino", "creado", "modificado")) assertTrue(o.has(k), "falta $k")
         assertEquals("existente", o.getJSONObject("destino").getString("tipo"))
     }
+
+    @Test fun estrellaYHorarioViajanAlBuzonYVuelven() {
+        val b = Borrador(titulo = "Eones", estrella = true, nocturno = true)
+        val o = b.paraSubir().json()
+        assertEquals(true, o.getBoolean("estrella"))
+        assertEquals(true, o.getBoolean("nocturno"))
+        assertEquals(b, borradorDe(JSONObject(o.toString())))
+        assertTrue(b.delCielo, "una estrella va en el modo estrellas y poemas")
+        val comun = Borrador(titulo = "Nota").json()
+        assertTrue(!comun.has("estrella") && !comun.has("nocturno"), "un borrador común no los manda")
+        assertTrue(!Borrador().delCielo && Borrador(versos = listOf(Verso())).delCielo, "los poemas van con las estrellas")
+    }
+
+    @Test fun elAvisoDeSubidaDistingueBandejaYEstrellas() {
+        assertEquals("✓ subido: 1 a la bandeja, como borrador", avisoSubida(0, 0, 1))
+        assertEquals("✓ subido: 2 a la bandeja, como borradores · 1 estrella directo al sitio: se publica sola", avisoSubida(1, 0, 2))
+        assertEquals("✓ subido: 2 estrellas a la bandeja: se publican al incorporarlas en el taller", avisoSubida(0, 2, 0))
+        assertEquals("✓ 0 subidos", avisoSubida(0, 0, 0))
+    }
 }

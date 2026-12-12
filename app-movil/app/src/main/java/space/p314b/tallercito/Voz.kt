@@ -37,10 +37,12 @@ class Ajustes(ctx: Context) {
     var foco by mutableStateOf(p.getString("foco", "parrafo") ?: "parrafo")
     /** Carpeta del teléfono donde se copian los borradores como archivos (uri del árbol). */
     var carpeta by mutableStateOf(p.getString("carpeta", null))
+    /** Modo de la pantalla principal: "taller" (textos y notas) o "cielo" (estrellas y poemas). */
+    var modo by mutableStateOf(p.getString("modo", "taller") ?: "taller")
 
     fun guardar() {
         p.edit().putString("motor", motor).putBoolean("audio", guardarAudio).putBoolean("contador", contador)
-            .putFloat("letra", letra).putString("foco", foco).putString("carpeta", carpeta).apply()
+            .putFloat("letra", letra).putString("foco", foco).putString("carpeta", carpeta).putString("modo", modo).apply()
     }
 }
 

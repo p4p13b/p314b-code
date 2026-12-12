@@ -154,23 +154,34 @@ fun ColumnScope.Principal(est: Estado) {
         else -> "● sin conexión"
     }
     Arriba("", estadoRed, if (est.llave == null) c.red else if (est.enLinea) c.ok else c.amb, alDer = { est.pantalla = Pantalla.VINCULAR })
+    // Dos modos: «taller» (textos que bajan del sitio y borradores de texto o
+    // nota, que van a la bandeja) y «estrellas y poemas» (las estrellas van
+    // directo al sitio como «no teología»).
+    val cielo = est.ajustes.modo == "cielo"
     Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-        Hueco(14)
+        Hueco(12)
+        Row(Modifier.fillMaxWidth().border(1.dp, c.rule)) {
+            listOf("taller" to "taller · textos y notas", "cielo" to "estrellas y poemas").forEach { (m, t) ->
+                val on = est.ajustes.modo == m
+                Box(Modifier.weight(1f).background(if (on) c.ink else Color.Transparent)
+                    .clickable { est.cambiarModo(m); filtro = "todos"; menu = false }.padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
+                    Mono(t, 11.sp, if (on) c.bg else c.muted, mayus = true)
+                }
+            }
+        }
+        Hueco(12)
         Row(Modifier.fillMaxWidth().border(1.dp, c.red).clickable { menu = !menu }.padding(14.dp)) {
             Mono("＋ nuevo", 12.sp, c.red, mayus = true)
             Box(Modifier.weight(1f))
             Mono(if (menu) "▴" else "▾", 12.sp, c.red)
         }
         if (menu) {
-            Row(Modifier.fillMaxWidth().background(c.bg2).border(1.dp, c.red).clickable { menu = false; est.nuevo() }.padding(14.dp)) {
-                Serif("Nuevo borrador · Nota", 17.sp, c.ink, italic = true)
-                Box(Modifier.weight(1f))
-                Mono("→", 13.sp, c.red)
-            }
-            Row(Modifier.fillMaxWidth().background(c.bg2).border(1.dp, c.red).clickable { menu = false; est.nuevoPoema() }.padding(14.dp)) {
-                Serif("Nuevo poema · Verso", 17.sp, c.ink, italic = true)
-                Box(Modifier.weight(1f))
-                Mono("→", 13.sp, c.red)
+            if (cielo) {
+                Crear("Nueva estrella · prosa") { menu = false; est.nuevaEstrella(verso = false) }
+                Crear("Nueva estrella · verso") { menu = false; est.nuevaEstrella(verso = true) }
+                Crear("Nuevo poema · Verso (borrador)") { menu = false; est.nuevoPoema() }
+            } else {
+                Crear("Nuevo borrador · Nota") { menu = false; est.nuevo() }
             }
             Row(Modifier.fillMaxWidth().background(c.bg2).border(1.dp, c.rule).clickable { menu = false; est.pantalla = Pantalla.SEMILLERO }.padding(14.dp)) {
                 Serif("Semillero · ${est.semillas.size}", 17.sp, c.soft, italic = true)
@@ -201,7 +212,8 @@ fun ColumnScope.Principal(est: Estado) {
             }
         }
         Hueco(16)
-        Mono("borradores en el celular · ${est.borradores.size}" + (est.borradores.count { it.porSubir }.takeIf { it > 0 }?.let { " · $it en cola" } ?: ""), 10.sp, mayus = true)
+        val delModo = est.borradores.filter { it.delCielo == cielo }
+        Mono((if (cielo) "estrellas y poemas en el celular · " else "borradores en el celular · ") + delModo.size + (delModo.count { it.porSubir }.takeIf { it > 0 }?.let { " · $it en cola" } ?: ""), 10.sp, mayus = true)
         Hueco(6)
         Box(Modifier.fillMaxWidth().border(1.dp, c.rule).padding(horizontal = 10.dp, vertical = 8.dp)) {
             BasicTextField(buscar, { buscar = it }, Modifier.fillMaxWidth(), singleLine = true,
@@ -209,18 +221,20 @@ fun ColumnScope.Principal(est: Estado) {
                 decorationBox = { inner -> Box { if (buscar.isEmpty()) Serif("buscar en todos los borradores…", 15.sp, c.ghost, italic = true); inner() } })
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            (listOf("todos", "notas", "verso", "copias", "en cola") + est.borradores.map { it.cuaderno }.filter { it.isNotBlank() }.distinct().map { "▣ $it" }).forEach { f ->
+            ((if (cielo) listOf("todos", "estrellas", "verso", "en cola") else listOf("todos", "notas", "copias", "en cola")) + delModo.map { it.cuaderno }.filter { it.isNotBlank() }.distinct().map { "▣ $it" }).forEach { f ->
                 Mono(f, 10.sp, if (filtro == f) c.red else c.ghost, mayus = true, modifier = Modifier.clickable { filtro = f }.padding(horizontal = 8.dp, vertical = 8.dp))
             }
         }
-        if (est.borradores.isEmpty()) {
+        if (delModo.isEmpty()) {
             Hueco(24)
-            Serif("Nada por ahora. Todo lo que escribas queda guardado acá hasta que lo subas.", 15.sp, c.muted)
+            Serif(if (cielo) "Ninguna estrella ni poema por ahora. Las estrellas van directo al sitio cuando las subís; los poemas que no son estrella entran a la bandeja como borrador."
+                else "Nada por ahora. Todo lo que escribas queda guardado acá hasta que lo subas.", 15.sp, c.muted)
         }
         LazyColumn(Modifier.weight(1f)) {
             val q = sinTildes(buscar.trim())
-            val visibles = est.borradores.filter { b ->
+            val visibles = delModo.filter { b ->
                 when (filtro) {
+                    "estrellas" -> b.estrella
                     "notas" -> !b.esPoema && !b.esCopia
                     "verso" -> b.esPoema
                     "copias" -> b.esCopia
@@ -243,7 +257,7 @@ fun ColumnScope.Principal(est: Estado) {
                         }
                         val partes = if (b.partes.size > 1) "${b.partes.size} partes" else null
                         val poema = b.versos?.let { vs -> "verso · ${vs.count { it.t.isNotBlank() }} versos" }
-                        Mono(listOfNotNull(if (b.porSubir) "↑ en cola" else null, b.cuaderno.takeIf { it.isNotBlank() }?.let { "▣ $it" }, poema, dest, partes, "modificado ${fecha(b.modificado)}", "$pal pal.").joinToString(" · "), 11.sp,
+                        Mono(listOfNotNull(if (b.porSubir) "↑ en cola" else null, if (b.estrella) "★ estrella" else null, if (b.nocturno) "horario protegido" else null, b.cuaderno.takeIf { it.isNotBlank() }?.let { "▣ $it" }, poema, dest, partes, "modificado ${fecha(b.modificado)}", "$pal pal.").joinToString(" · "), 11.sp,
                             if (b.esCopia) c.amb else c.muted)
                     }
                     Ancho(10)
@@ -255,7 +269,11 @@ fun ColumnScope.Principal(est: Estado) {
     }
     val n = est.seleccion.size
     Mono(
-        if (!est.enLinea) "Sin conexión: lo que pongas en la cola sale solo cuando vuelva." else "Entran a la bandeja como borrador. No se publica nada.",
+        when {
+            !est.enLinea -> "Sin conexión: lo que pongas en la cola sale solo cuando vuelva."
+            cielo -> "Las estrellas van directo al sitio, publicadas, como no teología. Los poemas que no son estrella entran a la bandeja como borrador."
+            else -> "Entran a la bandeja como borrador. No se publica nada."
+        },
         11.sp, if (est.enLinea) c.muted else c.amb, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
     )
     Abajo {
@@ -267,6 +285,7 @@ fun ColumnScope.Principal(est: Estado) {
                 est.ocupado -> "subiendo…"
                 est.llave == null -> "vincular para subir"
                 !est.enLinea -> "a la cola${if (n > 0) " $n" else ""} ↑"
+                cielo -> "subir${if (n > 0) " $n" else ""} ↑"
                 else -> "subir${if (n > 0) " $n" else ""} a la bandeja ↑"
             },
             Modifier.weight(1f),
@@ -278,6 +297,16 @@ fun ColumnScope.Principal(est: Estado) {
                 else -> alcance.launch { est.subir() }
             }
         }
+    }
+}
+
+/** Una opción de «＋ nuevo». */
+@Composable
+private fun Crear(t: String, alTocar: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(c.bg2).border(1.dp, c.red).clickable(onClick = alTocar).padding(14.dp)) {
+        Serif(t, 17.sp, c.ink, italic = true)
+        Box(Modifier.weight(1f))
+        Mono("→", 13.sp, c.red)
     }
 }
 
@@ -336,7 +365,7 @@ fun ColumnScope.Editor(est: Estado, ed: Edicion) {
         )
         Linea()
         Hueco(6)
-        Mono("creado ${fecha(ed.base.creado)}" + (if (!ed.esNuevo) " · modificado ${fecha(ed.base.modificado)}" else "") + " · sin categoría", 10.5.sp, c.ghost)
+        Mono("creado ${fecha(ed.base.creado)}" + (if (!ed.esNuevo) " · modificado ${fecha(ed.base.modificado)}" else "") + (if (ed.estrella) " · ★ estrella · no teología" else " · sin categoría"), 10.5.sp, c.ghost)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Mono("cuaderno ", 10.5.sp, c.ghost)
             BasicTextField(ed.cuaderno, { ed.cuaderno = it; ed.sucio = true }, Modifier.weight(1f).padding(vertical = 4.dp), singleLine = true,
@@ -624,19 +653,26 @@ fun ColumnScope.DestinoPantalla(est: Estado, ed: Edicion) {
             }
         } else {
             Hueco(20)
+            Mono("¿estrella? (no teología)", 10.sp, mayus = true)
+            Hueco(8)
+            SiNo(ed.estrella) { ed.estrella = it; ed.sucio = true }
+            if (ed.estrella) {
+                Hueco(14)
+                Box(Modifier.fillMaxWidth().border(1.dp, c.red).padding(12.dp)) {
+                    Serif("Al subirla va directo al sitio como estrella, con la categoría «no teología», ya publicada. No pasa por la bandeja del taller.", 15.sp, c.soft)
+                }
+                Hueco(16)
+                Nocturno(ed)
+            } else {
+            Hueco(16)
             Mono("¿posteo nuevo?", 10.sp, mayus = true)
             Hueco(8)
-            Row(Modifier.fillMaxWidth().border(1.dp, c.rule)) {
-                listOf(true to "sí", false to "no").forEach { (v, t) ->
-                    Box(Modifier.weight(1f).background(if (ed.posteoNuevo == v) c.red else Color.Transparent)
-                        .clickable { if (ed.posteoNuevo != v) { ed.posteoNuevo = v; ed.sucio = true } }.padding(12.dp), contentAlignment = Alignment.Center) {
-                        Mono(t, 12.sp, if (ed.posteoNuevo == v) Color.White else c.muted, mayus = true)
-                    }
-                }
-            }
+            SiNo(ed.posteoNuevo) { ed.posteoNuevo = it; ed.sucio = true }
             if (ed.posteoNuevo) {
                 Hueco(14)
                 Serif("Entra a la bandeja como posteo nuevo, en borrador. Su fecha de creación será la de la subida a la bandeja.", 15.sp, c.muted)
+                Hueco(16)
+                Nocturno(ed)
             } else {
                 Hueco(16)
                 Mono("sumar a un posteo existente", 10.sp, mayus = true)
@@ -679,6 +715,7 @@ fun ColumnScope.DestinoPantalla(est: Estado, ed: Edicion) {
                 Hueco(8)
                 Mono(nombre?.let { "se agrega al final (último lugar) de «$it»" } ?: "elegí a cuál", 11.sp, c.red)
             }
+            }
         }
         error?.let { Hueco(8); Mono(it, 12.sp, c.red) }
         Hueco(8)
@@ -690,6 +727,33 @@ fun ColumnScope.DestinoPantalla(est: Estado, ed: Edicion) {
             if (e != null) error = e else est.aviso = "✓ borrador guardado en el celular"
         }
         Boton("retornar a la pantalla principal", Modifier.fillMaxWidth(), primario = false) { est.pedirVolver() }
+    }
+}
+
+/** Un sí / no del destino. */
+@Composable
+private fun SiNo(valor: Boolean, alCambiar: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().border(1.dp, c.rule)) {
+        listOf(true to "sí", false to "no").forEach { (v, t) ->
+            Box(Modifier.weight(1f).background(if (valor == v) c.red else Color.Transparent)
+                .clickable { if (valor != v) alCambiar(v) }.padding(12.dp), contentAlignment = Alignment.Center) {
+                Mono(t, 12.sp, if (valor == v) Color.White else c.muted, mayus = true)
+            }
+        }
+    }
+}
+
+/** El horario de protección al menor (el mismo del taller: campo «nocturno» de la obra). */
+@Composable
+private fun Nocturno(ed: Edicion) {
+    Row(Modifier.fillMaxWidth().clickable { ed.nocturno = !ed.nocturno; ed.sucio = true }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Mono("horario de protección al menor", 10.sp, mayus = true)
+            Hueco(4)
+            Serif("En el celular del lector aparece solo entre las 23 y las 6 (hora del lector).", 14.sp, c.muted)
+        }
+        Ancho(10)
+        Interruptor(ed.nocturno) { ed.nocturno = !ed.nocturno; ed.sucio = true }
     }
 }
 

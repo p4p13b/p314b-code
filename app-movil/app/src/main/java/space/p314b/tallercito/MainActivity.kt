@@ -50,6 +50,11 @@ class Edicion(val base: Borrador, val esNuevo: Boolean) {
     var idx by mutableIntStateOf(0)
     var sucio by mutableStateOf(false)
     var posteoNuevo by mutableStateOf(base.destino.tipo != "existente")
+    /** Estrella (va directo al sitio como «no teología») y horario de protección al menor. */
+    var estrella by mutableStateOf(base.estrella)
+    var nocturno by mutableStateOf(base.nocturno)
+    /** Va como posteo nuevo: lo elegido, o siempre si es estrella. */
+    val vaNuevo get() = posteoNuevo || estrella
     /** "sitio:<slug>" o "local:<id de borrador>". */
     var elegido by mutableStateOf<String?>(if (base.destino.tipo == "existente") "sitio:" + base.destino.slug else null)
     var vista: EditorTexto? = null
@@ -91,6 +96,7 @@ class Edicion(val base: Borrador, val esNuevo: Boolean) {
         .put("nuevo", esNuevo).put("titulo", titulo)
         .put("partes", JSONArray(partes.toList())).put("idx", idx).put("sucio", sucio)
         .put("posteoNuevo", posteoNuevo).put("elegido", elegido ?: JSONObject.NULL)
+        .put("estrella", estrella).put("nocturno", nocturno)
         .also { o -> versos?.let { o.put("versos", Poema.versosJson(it)).put("topes", Poema.topesJson(topes)) } }
 
     companion object {
@@ -105,6 +111,8 @@ class Edicion(val base: Borrador, val esNuevo: Boolean) {
             e.sucio = o.optBoolean("sucio")
             e.posteoNuevo = o.optBoolean("posteoNuevo", true)
             e.elegido = o.optString("elegido").takeIf { it.isNotEmpty() && it != "null" }
+            e.estrella = o.optBoolean("estrella", base.estrella)
+            e.nocturno = o.optBoolean("nocturno", base.nocturno)
             return e
         }
     }
@@ -184,12 +192,13 @@ class Estado(val almacen: Almacen, private val llaves: Llave, val ajustes: Ajust
         val el = e.elegido
         val destino = when {
             e.base.esCopia -> e.base.destino
-            e.posteoNuevo -> Destino()
+            e.vaNuevo -> Destino()
             el != null && el.startsWith("sitio:") -> el.removePrefix("sitio:").let { slug -> Destino("existente", slug, obras.find { it.slug == slug }?.titulo ?: slug) }
             else -> e.base.destino
         }
         return e.base.copy(titulo = e.titulo.trim(), partes = partes, destino = destino, modificado = Instant.now().toString(),
-            versos = e.versos?.toList(), topes = if (e.versos != null) e.topes else null, anclas = e.anclas.toList(), cuaderno = e.cuaderno.trim())
+            versos = e.versos?.toList(), topes = if (e.versos != null) e.topes else null, anclas = e.anclas.toList(), cuaderno = e.cuaderno.trim(),
+            estrella = e.estrella && !e.base.esCopia, nocturno = e.nocturno && e.vaNuevo && !e.base.esCopia)
     }
 
     /** Guardado continuo: cada pocos segundos, si hubo cambios, queda en la lista y en sus versiones. */
@@ -255,6 +264,21 @@ class Estado(val almacen: Almacen, private val llaves: Llave, val ajustes: Ajust
         pantalla = Pantalla.VERSO
     }
 
+    /** Estrella nueva, en prosa (nota) o en verso: al subirla va directo al sitio. */
+    fun nuevaEstrella(verso: Boolean) {
+        ed = if (verso) Edicion(Borrador(versos = listOf(Verso()), topes = Poema.TOPES, estrella = true), esNuevo = true)
+        else Edicion(Borrador(estrella = true), esNuevo = true)
+        pantalla = if (verso) Pantalla.VERSO else Pantalla.EDITOR
+    }
+
+    /** Cambia el modo de la pantalla principal; lo elegido en el otro modo se suelta. */
+    fun cambiarModo(m: String) {
+        if (ajustes.modo == m) return
+        ajustes.modo = m
+        ajustes.guardar()
+        seleccion.clear()
+    }
+
     fun abrir(b: Borrador) {
         ed = Edicion(b, esNuevo = false)
         pantalla = if (b.esPoema) Pantalla.VERSO else Pantalla.EDITOR
@@ -273,10 +297,10 @@ class Estado(val almacen: Almacen, private val llaves: Llave, val ajustes: Ajust
         val ahora = Instant.now().toString()
         val partes = e.partesActuales()
         val elegido = e.elegido
-        if (!e.base.esCopia && !e.posteoNuevo && elegido == null) return "Elegí a qué posteo se suma."
+        if (!e.base.esCopia && !e.vaNuevo && elegido == null) return "Elegí a qué posteo se suma."
         val lista = borradores.toMutableList()
         val pos = lista.indexOfFirst { it.id == e.base.id }
-        if (!e.base.esCopia && !e.posteoNuevo && elegido!!.startsWith("local:")) {
+        if (!e.base.esCopia && !e.vaNuevo && elegido!!.startsWith("local:")) {
             // Sumar a un borrador del tallercito: se arma un texto por acumulación,
             // siempre al final.
             val destinoId = elegido.removePrefix("local:")
@@ -289,11 +313,12 @@ class Estado(val almacen: Almacen, private val llaves: Llave, val ajustes: Ajust
         } else {
             val destino = when {
                 e.base.esCopia -> e.base.destino
-                e.posteoNuevo -> Destino()
+                e.vaNuevo -> Destino()
                 else -> elegido!!.removePrefix("sitio:").let { slug -> Destino("existente", slug, obras.find { it.slug == slug }?.titulo ?: slug) }
             }
             val b = e.base.copy(titulo = e.titulo.trim(), partes = partes, destino = destino, modificado = ahora,
-                versos = e.versos?.toList(), topes = if (e.versos != null) e.topes else null, anclas = e.anclas.toList(), cuaderno = e.cuaderno.trim())
+                versos = e.versos?.toList(), topes = if (e.versos != null) e.topes else null, anclas = e.anclas.toList(), cuaderno = e.cuaderno.trim(),
+                estrella = e.estrella && !e.base.esCopia, nocturno = e.nocturno && e.vaNuevo && !e.base.esCopia)
             if (pos >= 0) lista[pos] = b else lista.add(0, b)
         }
         guardarLista(lista)
@@ -358,9 +383,10 @@ class Estado(val almacen: Almacen, private val llaves: Llave, val ajustes: Ajust
             val cuerpo = JSONObject().put("borradores", JSONArray(sel.map { it.paraSubir().json().put("idLocal", it.id) }))
             val r = withContext(Dispatchers.IO) { Red.pedir("/api/tallercito/subir", cuerpo, l) }
             val ok = r.optJSONArray("ok") ?: JSONArray()
-            val subidos = (0 until ok.length()).map { ok.getJSONObject(it).optString("idLocal") }.toSet()
+            val res = (0 until ok.length()).map { ok.getJSONObject(it) }
+            val subidos = res.map { it.optString("idLocal") }.toSet()
             guardarLista(borradores.filter { it.id !in subidos })
-            aviso = "✓ ${subidos.size} subido${if (subidos.size == 1) "" else "s"} a la bandeja, como borrador"
+            aviso = avisoSubida(res.count { it.optString("estrella") == "directa" }, res.count { it.optString("estrella") == "taller" }, res.count { !it.has("estrella") })
         } catch (e: ErrorRed) {
             if (e.codigo == 401 && !llaveSigueValiendo(l)) { guardarLlave(null); aviso = "El celular no está vinculado: vinculalo de nuevo." }
             else aviso = "No se pudo subir: ${e.message}"

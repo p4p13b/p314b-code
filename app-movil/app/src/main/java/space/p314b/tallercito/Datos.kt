@@ -46,9 +46,15 @@ data class Borrador(
     val anclas: List<Ancla> = emptyList(),
     /** Cuaderno (proyecto) al que pertenece; vacío = suelto. */
     val cuaderno: String = "",
+    /** Estrella: al subirla va directo al sitio, publicada, con la categoría «no teología». */
+    val estrella: Boolean = false,
+    /** Horario de protección al menor: en el celular del lector aparece solo entre las 23 y las 6. */
+    val nocturno: Boolean = false,
 ) {
     val esCopia get() = destino.tipo == "copia"
     val esPoema get() = versos != null
+    /** Va en el modo «estrellas y poemas» (el otro es «taller»: textos y notas). */
+    val delCielo get() = estrella || esPoema
 }
 
 /** Un posteo del sitio (de corpus.json), para «sumar a un posteo existente». */
@@ -65,6 +71,7 @@ fun Borrador.json() = JSONObject().put("id", id).put("titulo", titulo)
     .put("destino", destino.json()).put("creado", creado).put("modificado", modificado)
     .put("porSubir", porSubir)
     .also { o -> if (anclas.isNotEmpty()) o.put("anclas", JSONArray(anclas.map { it.json() })); if (cuaderno.isNotBlank()) o.put("cuaderno", cuaderno) }
+    .also { o -> if (estrella) o.put("estrella", true); if (nocturno) o.put("nocturno", true) }
     .also { o -> versos?.let { o.put("versos", Poema.versosJson(it)) }; topes?.let { o.put("topes", Poema.topesJson(it)) } }
 
 fun parteDe(o: JSONObject) = Parte(
@@ -95,7 +102,20 @@ fun borradorDe(o: JSONObject): Borrador {
         porSubir = o.optBoolean("porSubir"),
         anclas = o.optJSONArray("anclas")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(::anclaDe) } } ?: emptyList(),
         cuaderno = o.optString("cuaderno"),
+        estrella = o.optBoolean("estrella"),
+        nocturno = o.optBoolean("nocturno"),
     )
+}
+
+/** Qué pasó al subir: borradores a la bandeja y estrellas (directo al sitio, o a la bandeja si el sitio no las publica solo). */
+fun avisoSubida(directas: Int, porTaller: Int, borradores: Int): String {
+    fun n(k: Int, uno: String, varios: String) = "$k " + if (k == 1) uno else varios
+    val partes = listOfNotNull(
+        if (borradores > 0) n(borradores, "a la bandeja, como borrador", "a la bandeja, como borradores") else null,
+        if (directas > 0) n(directas, "estrella directo al sitio: se publica sola", "estrellas directo al sitio: se publican solas") else null,
+        if (porTaller > 0) n(porTaller, "estrella a la bandeja: se publica al incorporarla en el taller", "estrellas a la bandeja: se publican al incorporarlas en el taller") else null,
+    )
+    return if (partes.isEmpty()) "✓ 0 subidos" else "✓ subido: " + partes.joinToString(" · ")
 }
 
 /** Una frase suelta del semillero. */
