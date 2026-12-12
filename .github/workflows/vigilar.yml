@@ -1,6 +1,8 @@
 # Vigilar el repo privado: cada 5 minutos se fija si entró algo nuevo en
 # main de p4p13b/p314b y lanza lo que haga falta (publicar, superficie,
 # matriz), y comprueba las PR abiertas que todavía no tienen su estado.
+# Antes, publica las estrellas que mandó el tallercito del celular
+# (.github/ci/estrellas.sh; sin el secreto TALLERCITO_CI no hace nada).
 #
 # Reemplaza a los disparos «on: push» del repo privado: entre repos no
 # existen, y un workflow allá gastaría minutos. Lo que ya se procesó lo
@@ -32,5 +34,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: _ci
+      - name: Estrellas del tallercito
+        # Si falla, igual se vigila el repo: la próxima vuelta reintenta.
+        continue-on-error: true
+        env:
+          TALLERCITO_CI: ${{ secrets.TALLERCITO_CI }}
+        run: bash _ci/.github/ci/estrellas.sh
       - name: Mirar el repo privado
         run: bash _ci/.github/ci/vigilar.sh
