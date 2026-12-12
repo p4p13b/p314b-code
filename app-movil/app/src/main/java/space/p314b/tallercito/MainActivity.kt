@@ -117,7 +117,7 @@ class Estado(val almacen: Almacen, private val llaves: Llave, val ajustes: Ajust
     var enLinea by mutableStateOf(false)
     val seleccion = mutableStateListOf<String>()
     var pantalla by mutableStateOf(Pantalla.PRINCIPAL)
-    var aviso by mutableStateOf<String?>(null)
+    var aviso by mutableStateOf<String?>(almacen.recuperado)
     var ocupado by mutableStateOf(false)
     var ed by mutableStateOf<Edicion?>(null)
     var pedirDesbloqueo: (titulo: String, accion: () -> Unit) -> Unit = { _, a -> a() }
@@ -311,6 +311,11 @@ class Estado(val almacen: Almacen, private val llaves: Llave, val ajustes: Ajust
 
     fun guardarLlave(l: String?) { llaves.guardar(l); llave = l }
 
+    /** Ante un 401, pregunta de nuevo antes de borrar la llave: solo la borra si el sitio confirma que no vale. */
+    private suspend fun llaveSigueValiendo(l: String): Boolean = try {
+        withContext(Dispatchers.IO) { Red.pedir("/api/tallercito/yo", null, l) }; true
+    } catch (e: ErrorRed) { e.codigo != 401 } catch (e: Exception) { true }
+
     /** Baja las copias del taller y la lista de posteos del sitio. */
     suspend fun sincronizar() {
         if (!enLinea) return
@@ -339,7 +344,7 @@ class Estado(val almacen: Almacen, private val llaves: Llave, val ajustes: Ajust
             withContext(Dispatchers.IO) { Red.pedir("/api/tallercito/salientes/recibido", JSONObject().put("ids", JSONArray(ids)), l) }
             if (nuevos.isNotEmpty()) aviso = "↓ llegó${if (nuevos.size == 1) " 1 copia" else "ron ${nuevos.size} copias"} desde el taller"
         } catch (e: ErrorRed) {
-            if (e.codigo == 401) { guardarLlave(null); aviso = "El taller revocó este celular: vinculalo de nuevo." }
+            if (e.codigo == 401 && !llaveSigueValiendo(l)) { guardarLlave(null); aviso = "El taller revocó este celular: vinculalo de nuevo." }
         } catch (e: Exception) { /* sin red estable: se intenta la próxima vez */ }
     }
 
@@ -357,7 +362,7 @@ class Estado(val almacen: Almacen, private val llaves: Llave, val ajustes: Ajust
             guardarLista(borradores.filter { it.id !in subidos })
             aviso = "✓ ${subidos.size} subido${if (subidos.size == 1) "" else "s"} a la bandeja, como borrador"
         } catch (e: ErrorRed) {
-            if (e.codigo == 401) { guardarLlave(null); aviso = "El celular no está vinculado: vinculalo de nuevo." }
+            if (e.codigo == 401 && !llaveSigueValiendo(l)) { guardarLlave(null); aviso = "El celular no está vinculado: vinculalo de nuevo." }
             else aviso = "No se pudo subir: ${e.message}"
         } catch (e: Exception) {
             val ids2 = sel.map { it.id }.toSet()
